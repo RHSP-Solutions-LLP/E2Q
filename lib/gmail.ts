@@ -2,9 +2,7 @@
 // WHEN: Runs on the server whenever Gmail is the active mailbox and a page or API route needs email data.
 // USES: Gmail REST API (gmail.googleapis.com), Google OAuth token endpoint (oauth2.googleapis.com), and Next.js cookies/cache.
 // USED BY: lib/mail.ts
-
-import { cache } from "react";
-import { cookies } from "next/headers";
+import { accessToken } from "@/lib/mailbox";
 
 type Header = { name: string; value: string };
 type Part = {
@@ -13,38 +11,16 @@ type Part = {
 };
 type Message = { id: string; internalDate: string; payload: Part };
 
-// Reads the Gmail access token cookie, or tries to refresh it once per page load using g_refresh
-const getToken = cache(async () => {
-    const jar = await cookies();
-    const current = jar.get("g_token")?.value;
-    if (current) return current;
-    const refresh_token = jar.get("g_refresh")?.value;
-    if (!refresh_token) return null;
-    // cache: "no-store" ensures we always ask Google for a fresh token instead of reusing an old HTTP response
-    const res = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST", cache: "no-store",
-        body: new URLSearchParams({
-            client_id: process.env.GOOGLE_CLIENT_ID!, client_secret: process.env.GOOGLE_CLIENT_SECRET!,
-            grant_type: "refresh_token", refresh_token,
-        }),
-    });
-    return ((await res.json()).access_token as string) ?? null;
-});
-
-// Sends an authenticated GET request to a Gmail API endpoint and returns the JSON body (or null if signed out)
 async function gmail(path: string) {
-    const token = await getToken();
+    const token = await accessToken("gmail");
     if (!token) return null;
     const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me" + path, {
-        // Bearer token tells Google which signed-in user is making this request
         headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
     });
-    // HTTP 401 means the token is missing, expired, or rejected
     if (res.status === 401) return null;
     if (!res.ok) throw new Error(`Gmail ${res.status}: ${await res.text()}`);
     return res.json();
 }
-
 // Finds a named email header (like "from" or "subject") ignoring upper/lower case
 const headerOf = (p: Part, n: string) => p.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "";
 // Turns Gmail's nested tree of email parts (body, attachments, images) into one flat list

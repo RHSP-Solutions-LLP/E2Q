@@ -1,0 +1,1 @@
+create table secrets (name text primary key, value text not null);

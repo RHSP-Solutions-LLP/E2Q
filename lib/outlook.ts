@@ -3,14 +3,11 @@
 // USES: Microsoft OAuth endpoint (login.microsoftonline.com), Microsoft Graph API (graph.microsoft.com), and Next.js cookies/cache.
 // USED BY: lib/mail.ts, app/api/outlook/connect/route.ts, app/api/outlook/callback/route.ts
 
-import { cache } from "react";
-import { cookies } from "next/headers";
+import { accessToken } from "@/lib/mailbox";
 
 const AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0";
-// Permissions requested from Microsoft: offline_access gives a refresh token, User.Read and Mail.Read allow reading profile and emails
 export const SCOPES = "offline_access User.Read Mail.Read";
 
-// Sends a POST request to Microsoft's token endpoint to trade a code or refresh token for new tokens
 export const tokenRequest = async (params: Record<string, string>) =>
     (await fetch(`${AUTH}/token`, {
         method: "POST", cache: "no-store",
@@ -19,22 +16,12 @@ export const tokenRequest = async (params: Record<string, string>) =>
         }),
     })).json();
 
-// Uses the saved ms_refresh cookie to fetch a fresh access token (cached once per page render)
-const getToken = cache(async () => {
-    const refresh_token = (await cookies()).get("ms_refresh")?.value;
-    if (!refresh_token) return null;
-    return ((await tokenRequest({ grant_type: "refresh_token", refresh_token })).access_token as string) ?? null;
-});
-
-// Sends an authenticated GET request to Microsoft Graph API and returns the JSON response (or null if signed out)
 async function graph(path: string) {
-    const token = await getToken();
+    const token = await accessToken("microsoft_365");
     if (!token) return null;
     const res = await fetch("https://graph.microsoft.com/v1.0/me" + path, {
-        // Bearer token tells Microsoft which signed-in user is making this request
         headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
     });
-    // HTTP 401 means the token is missing, expired, or rejected
     if (res.status === 401) return null;
     if (!res.ok) throw new Error(`Outlook ${res.status}: ${await res.text()}`);
     return res.json();
