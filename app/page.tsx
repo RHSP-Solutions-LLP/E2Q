@@ -1,5 +1,11 @@
+// WHAT: The default welcome screen created by Next.js (not customized for E2Q yet).
+// WHEN: Runs when someone visits the home URL "/".
+// USES: next/image and static logo files in public/ (/next.svg, /vercel.svg).
+// USED BY: Next.js automatically as the "/" route.
+
 import Image from "next/image";
 
+// Renders the starter Next.js welcome page
 export default function Home() {
   return (
     <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">

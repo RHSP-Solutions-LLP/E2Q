@@ -1,0 +1,55 @@
+// WHAT: Reads the 50 newest incoming emails saved in PostgreSQL and formats them for the dashboard list.
+// WHEN: Runs on the server when a page calls listSaved().
+// USES: lib/db.ts and the messages and enquiries tables in PostgreSQL.
+// USED BY: app/dashboard/page.tsx (imported, not called yet)
+
+import { db } from "@/lib/db";
+
+// Queries incoming emails joined with their enquiry reference and status, returning UI-ready objects
+export async function listSaved() {
+    const { rows } = await db.query(
+        // join combines each email row (m) with its matching enquiry row (e) using enquiry_id
+        `select m.provider_message_id as id, e.reference, e.status, m.from_name, m.from_email, m.subject, m.sent_at
+         from messages m join enquiries e on e.id = m.enquiry_id
+         where m.organization_id = 1 and m.direction = 'incoming'
+         order by m.sent_at desc limit 50`);
+
+    return rows.map((r) => ({
+        id: r.id as string,
+        reference: r.reference as string,
+        from: r.from_email as string,
+        sender: (r.from_name || r.from_email) as string,
+        subject: r.subject as string,
+        time: (r.sent_at as Date).toLocaleString("en-IN", {
+            day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata",
+        }),
+        // Turns database values like "needs_clarification" into display text like "Needs clarification"
+        status: (r.status === "stp_ready" ? "STP Ready" : r.status[0].toUpperCase() + r.status.slice(1).replaceAll("_", " ")) as string,
+    }));
+}
+
+// One saved email with its attachments
+export async function getSaved(id: string) {
+    const { rows: [m] } = await db.query(
+        `select id, from_name, from_email, to_email, subject, body, sent_at
+         from messages where organization_id = 1 and provider_message_id = $1`, [decodeURIComponent(id)]);
+    if (!m) return null;
+    const files = await db.query(
+        `select storage_key, file_name, size_bytes from attachments
+         where organization_id = 1 and message_id = $1 order by id`, [m.id]);
+
+    return {
+        id: decodeURIComponent(id),
+        sender: (m.from_name || m.from_email) as string,
+        from: `${m.from_name} <${m.from_email}>`,
+        to: m.to_email as string,
+        subject: m.subject as string,
+        html: m.body as string,
+        time: (m.sent_at as Date).toLocaleString("en-IN", {
+            day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata",
+        }),
+        attachments: files.rows.map((f) => ({
+            partId: f.storage_key as string, name: f.file_name as string, size: Number(f.size_bytes),
+        })),
+    };
+}

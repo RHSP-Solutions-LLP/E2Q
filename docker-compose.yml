@@ -1,0 +1,22 @@
+# WHAT: Defines the local PostgreSQL database container for running E2Q on your computer.
+# WHEN: Runs when you start the database with Docker Compose (for example, "docker compose up -d").
+# USES: Docker, the pgvector/pgvector:pg17 image (PostgreSQL 17 with vector search support), and the ./db folder.
+# USED BY: lib/db.ts (connects to the database exposed on port 5434).
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      # Local development database password and database name (do not reuse this setup in production)
+      POSTGRES_PASSWORD: e2qlocal
+      POSTGRES_DB: e2q
+    ports:
+      # Maps port 5434 on your computer only (127.0.0.1) to port 5432 inside the container
+      - "127.0.0.1:5434:5432"
+    volumes:
+      # Named volume keeps database data saved even if the container stops or restarts
+      - pgdata:/var/lib/postgresql/data
+      # Scripts in ./db run automatically once the very first time the database is created
+      - ./db:/docker-entrypoint-initdb.d
+volumes:
+  pgdata:

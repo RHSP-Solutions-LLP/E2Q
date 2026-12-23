@@ -1,26 +1,23 @@
+/*
+  WHAT: Sets up Tailwind CSS and defines the app's shared colors, shadow, and base page style.
+  WHEN: Loaded automatically on every page in the app.
+  USES: Tailwind CSS (a styling library that gives ready-made class names like "p-6" and "bg-white").
+  USED BY: app/layout.tsx
+*/
+
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* @theme defines reusable color and shadow names (called CSS variables) for Tailwind classes */
+@theme {
+  --color-ink: #151513;
+  --color-muted: #66665f;
+  --color-elevated: #f6f6f4;
+  --color-outline: #e6e6e3;
+  --color-accent: #e8492b;
+  --shadow-soft: 0 1px 2px rgba(21, 21, 19, .05), 0 12px 32px rgba(21, 21, 19, .08);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: #fff;
+  color: var(--color-ink);
 }
