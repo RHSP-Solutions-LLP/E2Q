@@ -1,9 +1,11 @@
 // Takes new enquiries, sends email + files to the AI, saves what it found
+import { matchEnquiry } from "@/lib/match";
 import { db } from "@/lib/db";
 import { extract } from "@/lib/ai";
 import { findOrAddContact } from "@/lib/customer";
 import { htmlToText, readAttachment, type Part } from "@/lib/files";
 import { readSaved } from "@/lib/storage";
+import { readReplies } from "@/lib/reply";
 
 const ORG = 1; // until we add login
 const PRIORITY = { firm: 80, budgetary: 50, general: 30 };
@@ -33,12 +35,28 @@ async function run() {
                    failure_reason = $2 where id=$1`, [id, String(err).slice(0, 500)]);
         }
     }
+    // find products for items not tried yet (if it fails, the next run tries again)
+    await readReplies();
+    const { rows: waiting } = await db.query(
+        `select distinct enquiry_id as id from line_items
+         where organization_id=$1 and product_id is null and match_confidence is null
+         order by id desc limit 5`, [ORG]);
+    for (const w of waiting)
+        await matchEnquiry(w.id).catch((err) => console.error(`Matching ${w.id}:`, err));
+    // nothing left to ask, so move it out of "Needs clarification"
+    await db.query(
+        `update enquiries e set status='processed'
+         where e.organization_id=$1 and e.status='needs_clarification'
+           and exists (select 1 from line_items l where l.enquiry_id=e.id)
+           and not exists (select 1 from line_items l where l.enquiry_id=e.id
+                 and (l.product_id is null or l.quantity is null or l.missing_detail is not null))`, [ORG]);
+
     return { done, failed };
 }
 
 async function processOne(id: string) {
     const { rows: [m] } = await db.query(
-        `select id, subject, body, from_name, from_email from messages
+        `select id, subject, body, from_name, from_email, sent_at from messages
          where organization_id=$1 and enquiry_id=$2 and direction='incoming' order by sent_at limit 1`, [ORG, id]);
     const { rows: files } = await db.query(
         "select id, file_name, storage_key from attachments where organization_id=$1 and message_id=$2", [ORG, m.id]);
@@ -84,6 +102,7 @@ async function processOne(id: string) {
                 i.quoted_text, Math.min(100, Math.max(0, i.confidence)));
         }
         for (const f of unread) await proof("unread_file", f.file_name, f.id, null, null, null);
+        for (const note of result.notes) await proof("note", note, null, null, null, null);
 
         // delivery date, address and terms are only recorded; nothing is decided from them
         const d = result.details;

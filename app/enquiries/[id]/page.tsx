@@ -1,61 +1,66 @@
-// WHAT: Displays one saved email in a safe frame, with its attachments and space for the quote.
+// WHAT: Displays one saved email in a safe frame, with its attachments and the line items.
 // WHEN: Runs when you click an email on /dashboard (/enquiries/<email-id>).
-// USES: lib/emails.ts (reads Postgres), app/api/google/attachment/route.ts (downloads), next/navigation.
+// USES: lib/emails.ts and lib/enquiry.ts (read Postgres), app/api/google/attachment/route.ts (downloads), next/navigation.
 // USED BY: Next.js. The dashboard links here.
-
+import AskCustomer, { Tabs } from "@/components/AskCustomer";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSaved } from "@/lib/emails";
-import ExtractedPanel from "@/components/ExtractedPanel";
-// Loads one email by the id in the URL, or shows the 404 page
-export default async function Enquiry({ params }: { params: Promise<{ id: string }> }) {
-    const email = await getSaved((await params).id);
-    if (!email) notFound();
+import { getEnquiry } from "@/lib/enquiry";
+import { db } from "@/lib/db";
+import LineItems from "@/components/LineItems";
+import InfoDrawer, { type Row } from "@/components/InfoDrawer";
+import Thread from "@/components/Thread";
 
-    // Security rules around the email HTML: no scripts or unsafe content
-    const doc = `<!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:">
-<meta name="referrer" content="no-referrer"><base target="_blank">
-<style>body{font-family:Arial,sans-serif;font-size:14px;margin:0;overflow-wrap:anywhere}img{max-width:100%}</style>
-${email.html}`;
+// Loads one email by the id in the URL, or shows the 404 page
+export default async function Enquiry({ params, searchParams }: {
+    params: Promise<{ id: string }>; searchParams: Promise<{ line?: string; q?: string; tab?: string; error?: string }>;
+}) {
+    const { id } = await params;
+    const email = await getSaved(id);
+    const data = await getEnquiry(id);
+    if (data) await db.query("update enquiries set has_new_reply=false where organization_id=1 and id=$1", [data.enquiry.id]);
+    if (!email || !data) notFound();
+
+
+    const query = await searchParams;
+    const asking = query.tab === "ask";
+
+    // rows for the (i) panel
+    const e = data.enquiry;
+    const row = (field: string, value: unknown, source = "Email", quoted: string | null = null, confidence: number | null = null): Row[] =>
+        value ? [{ field, value: String(value), source, quoted, confidence }] : [];
+    const labels: Record<string, string> = {
+        item: "Item", delivery_date: "Delivery date", delivery_address: "Delivery address", payment_terms: "Payment terms",
+    };
+    const details: Row[] = [
+        ...row("Type", [e.type, e.intent].filter(Boolean).join(", "), "AI"),
+        ...row("Priority", e.priority, "System"),
+        ...row("Customer", e.customer), ...row("Contact", e.contact), ...row("Email", e.email), ...row("Phone", e.phone),
+        ...data.fields.flatMap((f) => row(labels[f.field] ?? f.field, f.value, f.file_name ?? "Email",
+            f.quoted_text, f.confidence === null ? null : Number(f.confidence))),
+    ];
 
     return (
         <main className="mx-auto max-w-[1360px] py-8">
-            <Link href="/dashboard" className="text-sm text-muted">← Dashboard</Link>
+            <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                    <Link href="/dashboard" className="text-sm text-muted">← Dashboard</Link>
+                    <span className="font-semibold">{e.reference}</span>
+                </div>
+                <InfoDrawer rows={details} />
+            </div>
             <div className="mt-4 grid grid-cols-[3fr_2fr] gap-4">
                 <section className="min-w-0 rounded-3xl bg-white p-8 shadow-soft">
                     <h1 className="text-xl font-semibold">{email.subject}</h1>
-                    <div className="mt-4 flex items-center gap-3 border-b border-outline pb-4">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-elevated font-semibold">
-                            {email.sender.charAt(0).toUpperCase()}
-                        </span>
-                        <div className="min-w-0 text-sm">
-                            <p className="truncate font-medium">{email.from}</p>
-                            <p className="truncate text-muted">to {email.to} · {email.time}</p>
-                        </div>
-                    </div>
-
-                    {/* sandbox stops the email from running code or breaking our page */}
-                    <iframe title="Email" srcDoc={doc} sandbox="allow-popups allow-popups-to-escape-sandbox"
-                        className="mt-4 h-[70vh] w-full" />
-
-                    {email.attachments.length > 0 && (
-                        <div className="mt-4 border-t border-outline pt-4">
-                            <p className="mb-2 text-sm font-semibold">Attachments ({email.attachments.length})</p>
-                            <div className="flex flex-wrap gap-2">
-                                {email.attachments.map((a) => (
-                                    <a key={a.partId} target="_blank"
-                                        href={`/api/google/attachment?message=${encodeURIComponent(email.id)}&part=${encodeURIComponent(a.partId)}`}
-                                        className="rounded-[10px] border border-outline px-4 py-3 text-xs hover:bg-elevated">
-                                        <span className="block font-medium">{a.name}</span>
-                                        <span className="text-muted">{Math.max(1, Math.round(a.size / 1024))} KB</span>
-                                    </a>
-                                ))}
-                            </div>
-                        </div>
-                    )}
+                    <Thread id={email.id} />
                 </section>
-                <ExtractedPanel messageId={email.id} />
+                <div className="min-w-0 self-start space-y-3">
+                    <Tabs enquiry={e.id} email={email.id} asking={asking} />
+                    {asking
+                        ? <AskCustomer enquiry={e.id} email={email.id} error={query.error} />
+                        : <LineItems data={data} search={query} />}
+                </div>
             </div>
         </main>
     );

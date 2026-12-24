@@ -9,10 +9,16 @@ import { db } from "@/lib/db";
 export async function listSaved() {
     const { rows } = await db.query(
         // join combines each email row (m) with its matching enquiry row (e) using enquiry_id
-        `select m.provider_message_id as id, e.reference, e.status, m.from_name, m.from_email, m.subject, m.sent_at
-         from messages m join enquiries e on e.id = m.enquiry_id
-         where m.organization_id = 1 and m.direction = 'incoming'
-         order by m.sent_at desc limit 50`);
+        `select * from (
+            select m.provider_message_id as id, e.reference, e.status, e.has_new_reply, m.from_name, m.from_email, m.subject,
+                (select max(x.sent_at) from messages x
+                  where x.enquiry_id = e.id and x.direction = 'incoming') as sent_at
+            from messages m join enquiries e on e.id = m.enquiry_id
+            where m.organization_id = 1 and m.direction = 'incoming'
+                       and not exists (select 1 from messages p   -- hide replies from the list
+                              where p.enquiry_id = m.enquiry_id and p.direction = 'incoming' and p.id < m.id)
+        ) t
+        order by sent_at desc limit 50`);
 
     return rows.map((r) => ({
         id: r.id as string,
@@ -25,6 +31,7 @@ export async function listSaved() {
         }),
         // Turns database values like "needs_clarification" into display text like "Needs clarification"
         status: (r.status === "stp_ready" ? "STP Ready" : r.status[0].toUpperCase() + r.status.slice(1).replaceAll("_", " ")) as string,
+        newReply: r.has_new_reply as boolean,
     }));
 }
 

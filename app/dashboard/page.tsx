@@ -102,7 +102,10 @@ export default async function Dashboard() {
                             className={`${cols} h-[72px] border-b border-outline text-sm hover:bg-elevated`}>
                             <span>{e.reference}</span>
                             <span className="truncate">{e.sender}</span>
-                            <span className="line-clamp-2">{e.subject}</span>
+                            <span className="line-clamp-2">
+                                {e.newReply && <b className="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs text-white">New reply</b>}
+                                {e.subject}
+                            </span>
                             <span>—</span>
                             <span>{e.time}</span>
                             <span className={`w-fit rounded-full px-3 py-1 text-xs ${pill[e.status]}`}>{e.status}</span>

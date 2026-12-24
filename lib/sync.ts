@@ -40,14 +40,23 @@ async function run() {
         const client = await db.connect();
         try {
             await client.query("begin"); // all rows are saved, or none
-            const { rows: [enquiry] } = await client.query(
+            const fromEmail = e.from.match(/<(.*)>/)?.[1] ?? e.from;
+            // a reply carries our tag, like [INQ-2026-0058], and must come from the same person
+            const tag = e.subject.match(/\[(INQ-\d{4}-\d+)\]/)?.[1];
+            const { rows: [original] } = await client.query(
+                `select q.id from enquiries q where q.organization_id=$1 and q.reference=$2
+                   and exists (select 1 from messages m where m.enquiry_id=q.id and m.direction='incoming'
+                               and lower(m.from_email)=lower($3))`, [ORG, tag ?? "", fromEmail]);
+            const enquiry = original ?? (await client.query(
                 `insert into enquiries (organization_id, reference, subject)
-                 values ($1, next_enquiry_reference($1), $2) returning id`, [ORG, e.subject]);
+                 values ($1, next_enquiry_reference($1), $2) returning id`, [ORG, e.subject])).rows[0];
+            if (original) await client.query("update enquiries set has_new_reply=true where id=$1", [original.id]);
+
             const { rows: [message] } = await client.query(
                 `insert into messages (organization_id, enquiry_id, direction, state, from_name,
                    from_email, to_email, subject, body, provider_message_id, sent_at)
                  values ($1,$2,'incoming','received',$3,$4,$5,$6,$7,$8,$9) returning id`,
-                [ORG, enquiry.id, e.sender, e.from.match(/<(.*)>/)?.[1] ?? e.from,
+                [ORG, enquiry.id, e.sender, fromEmail,
                     e.to, e.subject, e.html, id, e.date]);
             for (const a of e.attachments) {
                 const file = await provider.getAttachment(id, a.partId);

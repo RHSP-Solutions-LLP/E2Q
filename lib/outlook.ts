@@ -6,7 +6,7 @@
 import { accessToken } from "@/lib/mailbox";
 
 const AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0";
-export const SCOPES = "offline_access User.Read Mail.Read";
+export const SCOPES = "offline_access User.Read Mail.Read Mail.Send";
 
 export const tokenRequest = async (params: Record<string, string>) =>
     (await fetch(`${AUTH}/token`, {
@@ -110,4 +110,23 @@ export async function listIds(since: Date | null) {
         path = since ? (list["@odata.nextLink"]?.split("/v1.0/me")[1] ?? "") : "";
     }
     return ids;
+}
+
+// Sends our answer as a reply to the customer's email
+export async function sendReply(messageId: string, to: string, subject: string, text: string) {
+    const token = await accessToken("microsoft_365");
+    if (!token) throw new Error("Outlook is not connected");
+    const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>");
+    const res = await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(messageId)}/reply`, {
+        method: "POST", cache: "no-store",
+        headers: { Authorization: `Bearer ${token}`, Prefer: 'IdType="ImmutableId"', "Content-Type": "application/json" },
+        body: JSON.stringify({
+            message: {
+                subject,
+                toRecipients: [{ emailAddress: { address: to } }], // exactly the address shown on screen
+                body: { contentType: "HTML", content: html },
+            },
+        }),
+    });
+    if (!res.ok) throw new Error(`Outlook ${res.status}: ${await res.text()}`);
 }

@@ -115,9 +115,13 @@ export async function getAttachment(messageId: string, partId: string) {
     return { name: p.filename!, type: p.mimeType, data: await partData(m.id, p) };
 }
 // IDs of inbox emails since a time (first run: just the latest 20)
+// Gmail tabs we never read
+const SKIP = "-category:promotions -category:social";
+
+// IDs of inbox emails since a time (first run: just the latest 20), without ads and social mail
 export async function listIds(since: Date | null) {
-    const base = "/messages?labelIds=INBOX&" +
-        (since ? `maxResults=100&q=after:${Math.floor(since.getTime() / 1000)}` : "maxResults=20");
+    const q = since ? `${SKIP} after:${Math.floor(since.getTime() / 1000)}` : SKIP;
+    const base = `/messages?labelIds=INBOX&maxResults=${since ? 100 : 20}&q=${encodeURIComponent(q)}`;
     const ids: string[] = [];
     let page = "";
     do {
@@ -127,4 +131,9 @@ export async function listIds(since: Date | null) {
         page = since && list.nextPageToken ? `&pageToken=${list.nextPageToken}` : "";
     } while (page);
     return ids;
+}
+
+// Gmail sending comes later (it needs its own permission)
+export async function sendReply(_messageId: string, _to: string, _subject: string, _text: string): Promise<void> {
+    throw new Error("Sending from Gmail is not set up yet");
 }
