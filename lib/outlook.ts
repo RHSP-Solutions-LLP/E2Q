@@ -20,7 +20,7 @@ async function graph(path: string) {
     const token = await accessToken("microsoft_365");
     if (!token) return null;
     const res = await fetch("https://graph.microsoft.com/v1.0/me" + path, {
-        headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+        headers: { Authorization: `Bearer ${token}`, Prefer: 'IdType="ImmutableId"' }, cache: "no-store",
     });
     if (res.status === 401) return null;
     if (!res.ok) throw new Error(`Outlook ${res.status}: ${await res.text()}`);
@@ -96,4 +96,18 @@ export async function getEmail(id: string) {
 export async function getAttachment(messageId: string, fileId: string) {
     const f: File | null = await graph(`${messagePath(messageId)}/attachments/${encodeURIComponent(fileId)}`);
     return f?.contentBytes ? { name: f.name, type: f.contentType, data: Buffer.from(f.contentBytes, "base64") } : null;
+}
+
+// IDs of inbox emails since a time (first run: just the latest 20)
+export async function listIds(since: Date | null) {
+    let path = "/mailFolders/inbox/messages?$select=id&$orderby=receivedDateTime%20desc&" +
+        (since ? `$top=100&$filter=receivedDateTime%20ge%20${since.toISOString()}` : "$top=20");
+    const ids: string[] = [];
+    while (path) {
+        const list = await graph(path);
+        if (!list) return null;
+        for (const m of list.value) ids.push(m.id);
+        path = since ? (list["@odata.nextLink"]?.split("/v1.0/me")[1] ?? "") : "";
+    }
+    return ids;
 }

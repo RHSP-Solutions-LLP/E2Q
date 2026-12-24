@@ -2,7 +2,7 @@
 // WHEN: Runs when a user clicks an attachment link (GET /api/google/attachment?message=...&part=...).
 // USES: lib/mail.ts (which calls Gmail API or Microsoft Graph API).
 // USED BY: app/enquiries/[id]/page.tsx
-
+import { savedFile } from "@/lib/storage";
 import { NextRequest } from "next/server";
 import { mail } from "@/lib/mail";
 
@@ -12,7 +12,10 @@ const viewable = ["application/pdf", "image/png", "image/jpeg", "image/gif", "im
 // Looks up the requested attachment and returns its raw file bytes with safe headers
 export async function GET(req: NextRequest) {
     const q = req.nextUrl.searchParams;
-    const file = await (await mail()).getAttachment(q.get("message") ?? "", q.get("part") ?? "");
+    const part = q.get("part") ?? "";
+    const file = part.startsWith("storage/")
+        ? await savedFile(part) // our own copy
+        : await (await mail()).getAttachment(q.get("message") ?? "", part); // older emails
     if (!file) return new Response("Not found", { status: 404 });
     const open = viewable.includes(file.type);
     return new Response(new Uint8Array(file.data), {

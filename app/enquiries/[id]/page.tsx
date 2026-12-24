@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSaved } from "@/lib/emails";
-
+import ExtractedPanel from "@/components/ExtractedPanel";
 // Loads one email by the id in the URL, or shows the 404 page
 export default async function Enquiry({ params }: { params: Promise<{ id: string }> }) {
     const email = await getSaved((await params).id);
@@ -55,10 +55,7 @@ ${email.html}`;
                         </div>
                     )}
                 </section>
-
-                <section className="flex items-center justify-center rounded-3xl bg-elevated text-sm text-muted">
-                    Quote will appear here
-                </section>
+                <ExtractedPanel messageId={email.id} />
             </div>
         </main>
     );

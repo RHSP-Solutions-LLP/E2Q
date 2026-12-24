@@ -1,0 +1,115 @@
+// Takes new enquiries, sends email + files to the AI, saves what it found
+import { db } from "@/lib/db";
+import { extract } from "@/lib/ai";
+import { findOrAddContact } from "@/lib/customer";
+import { htmlToText, readAttachment, type Part } from "@/lib/files";
+import { readSaved } from "@/lib/storage";
+
+const ORG = 1; // until we add login
+const PRIORITY = { firm: 80, budgetary: 50, general: 30 };
+
+let running: ReturnType<typeof run> | null = null;
+
+export function processEnquiries() {
+    running ??= run().finally(() => { running = null; });
+    return running;
+}
+
+async function run() {
+    const { rows } = await db.query(
+        "select id from enquiries where organization_id=$1 and status='processing' order by id limit 5", [ORG]);
+    let done = 0, failed = 0;
+    for (const { id } of rows) {
+        try {
+            await processOne(id);
+            done++;
+        } catch (err) {
+            failed++;
+            console.error(`Enquiry ${id}:`, err);
+            // try again next time; give up after 3 tries
+            await db.query(
+                `update enquiries set attempts = attempts + 1,
+                   status = case when attempts >= 2 then 'failed'::enquiry_status else status end,
+                   failure_reason = $2 where id=$1`, [id, String(err).slice(0, 500)]);
+        }
+    }
+    return { done, failed };
+}
+
+async function processOne(id: string) {
+    const { rows: [m] } = await db.query(
+        `select id, subject, body, from_name, from_email from messages
+         where organization_id=$1 and enquiry_id=$2 and direction='incoming' order by sent_at limit 1`, [ORG, id]);
+    const { rows: files } = await db.query(
+        "select id, file_name, storage_key from attachments where organization_id=$1 and message_id=$2", [ORG, m.id]);
+
+    const received = new Date(m.sent_at).toLocaleDateString("en-GB",
+        { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
+    const parts: Part[] = [{
+        text: `From: ${m.from_name} <${m.from_email}>\nReceived: ${received}\nSubject: ${m.subject}\n\n${htmlToText(m.body)}`,
+    }];
+    const unread: typeof files = [];
+    for (const f of files) {
+        const read = f.storage_key.startsWith("storage/")
+            ? await readAttachment(f.file_name, await readSaved(f.storage_key)).catch(() => null)
+            : null;
+        if (read) parts.push(...read);
+        else unread.push(f);
+    }
+
+    const result = await extract(parts);
+    const intent = result.type === "catalog" ? result.intent ?? "budgetary" : null;
+    const needsHelp = unread.length > 0 || (result.type === "catalog" && (!result.items.length || result.notes.length > 0 ||
+        result.items.some((i) => i.missing_detail || !i.quantity || i.confidence < 70)));
+
+    const client = await db.connect();
+    try {
+        await client.query("begin");
+        const proof = (field: string, value: string, attachment: string | null,
+            line: string | null, quoted: string | null, confidence: number | null) => client.query(
+                `insert into extracted_fields (organization_id, enquiry_id, field, value, message_id,
+               attachment_id, line_item_id, quoted_text, confidence) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                [ORG, id, field, value, attachment ? null : m.id, attachment, line, quoted, confidence]);
+
+        let position = 0;
+        for (const i of result.items) {
+            const quantity = i.quantity && i.quantity > 0 ? i.quantity : null;
+            const { rows: [line] } = await client.query(
+                `insert into line_items (organization_id, enquiry_id, position, customer_text, quantity, unit, missing_detail)
+                 values ($1,$2,$3,$4,$5,$6,$7) returning id`,
+                [ORG, id, ++position, i.description, quantity, i.unit ?? "pcs",
+                    i.missing_detail ?? (quantity ? null : "Quantity not given")]);
+            const file = files.find((f) => f.file_name === i.source);
+            await proof("item", `${i.description} x ${quantity ?? "?"}`, file?.id ?? null, line.id,
+                i.quoted_text, Math.min(100, Math.max(0, i.confidence)));
+        }
+        for (const f of unread) await proof("unread_file", f.file_name, f.id, null, null, null);
+
+        // delivery date, address and terms are only recorded; nothing is decided from them
+        const d = result.details;
+        for (const field of ["delivery_date", "delivery_address", "payment_terms"] as const) {
+            const value = d[field];
+            if (value) await proof(field, value, null, null, null, null);
+        }
+
+        // only real enquiries create customers, not newsletters and other mail
+        if (result.type === "catalog") {
+            const who = await findOrAddContact(client, ORG, {
+                email: m.from_email, name: d.contact_person ?? m.from_name,
+                company: d.company, phone: d.phone, address: d.delivery_address,
+            });
+            await client.query("update enquiries set customer_id=$2, contact_id=$3 where id=$1",
+                [id, who.customerId, who.contactId]);
+        }
+
+        await client.query(
+            `update enquiries set type=$2, intent=$3, priority=$4, status=$5, failure_reason=null where id=$1`,
+            [id, result.type, intent, PRIORITY[intent ?? "general"], needsHelp ? "needs_clarification" : "processed"]);
+        await client.query("commit");
+    } catch (err) {
+        await client.query("rollback");
+        throw err;
+    } finally {
+        client.release();
+    }
+}

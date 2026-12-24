@@ -114,3 +114,17 @@ export async function getAttachment(messageId: string, partId: string) {
     if (!m || !p) return null;
     return { name: p.filename!, type: p.mimeType, data: await partData(m.id, p) };
 }
+// IDs of inbox emails since a time (first run: just the latest 20)
+export async function listIds(since: Date | null) {
+    const base = "/messages?labelIds=INBOX&" +
+        (since ? `maxResults=100&q=after:${Math.floor(since.getTime() / 1000)}` : "maxResults=20");
+    const ids: string[] = [];
+    let page = "";
+    do {
+        const list = await gmail(base + page);
+        if (!list) return null;
+        for (const m of list.messages ?? []) ids.push(m.id);
+        page = since && list.nextPageToken ? `&pageToken=${list.nextPageToken}` : "";
+    } while (page);
+    return ids;
+}

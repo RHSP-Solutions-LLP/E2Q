@@ -2,33 +2,44 @@
 // WHEN: Runs when GET /api/sync calls syncEmails().
 // USES: lib/db.ts, lib/mail.ts, and the enquiries, messages, and attachments tables (plus next_enquiry_reference) in PostgreSQL.
 // USED BY: app/api/sync/route.ts
-
+// Saves new emails into the database, starting from the last bookmark
 import { db } from "@/lib/db";
 import { mail } from "@/lib/mail";
+import { saveFile } from "@/lib/storage";
 
 const ORG = 1; // until we add login
+const OVERLAP = 5 * 60_000; // re-check the last 5 minutes, so nothing slips through
 
-// Loops through the latest inbox emails, skips ones already saved, and inserts each new email in one database transaction
-export async function syncEmails() {
+let running: ReturnType<typeof run> | null = null;
+
+// Refresh and auto sync can fire together, so they share one run
+export function syncEmails() {
+    running ??= run().finally(() => { running = null; });
+    return running;
+}
+
+async function run() {
+    const { rows: [box] } = await db.query(
+        "select sync_cursor from mailboxes where organization_id=$1 and status='connected'", [ORG]);
+    if (!box) return null;
+
+    const started = Date.now();
     const provider = await mail();
-    const list = await provider.listEmails();
-    if (!list) return null;
+    const since = box.sync_cursor ? new Date(Number(box.sync_cursor) - OVERLAP) : null;
+    const ids = await provider.listIds(since);
+    if (!ids) return null;
     let saved = 0;
 
-    for (const { id } of list) {
-        // $1 and $2 are placeholders filled by [ORG, id] to safely pass values into SQL (prevents SQL injection)
+    for (const id of ids.reverse()) { // oldest first
         const seen = await db.query(
             "select 1 from messages where organization_id=$1 and provider_message_id=$2", [ORG, id]);
         if (seen.rowCount) continue;
         const e = await provider.getEmail(id);
-        if (!e) continue;
+        if (!e) throw new Error("Could not read an email, will retry");
 
-        // Borrow one dedicated database connection so all inserts below run together inside one transaction
         const client = await db.connect();
         try {
-            // A transaction groups multiple SQL writes so they either all succeed (commit) or all undo (rollback)
             await client.query("begin"); // all rows are saved, or none
-            // returning id sends back the new row's ID right away so the next insert can link to it
             const { rows: [enquiry] } = await client.query(
                 `insert into enquiries (organization_id, reference, subject)
                  values ($1, next_enquiry_reference($1), $2) returning id`, [ORG, e.subject]);
@@ -38,21 +49,25 @@ export async function syncEmails() {
                  values ($1,$2,'incoming','received',$3,$4,$5,$6,$7,$8,$9) returning id`,
                 [ORG, enquiry.id, e.sender, e.from.match(/<(.*)>/)?.[1] ?? e.from,
                     e.to, e.subject, e.html, id, e.date]);
-            for (const a of e.attachments)
+            for (const a of e.attachments) {
+                const file = await provider.getAttachment(id, a.partId);
+                const key = file ? await saveFile(file.data) : a.partId; // some items have no file
                 await client.query(
                     `insert into attachments (organization_id, message_id, file_name, file_type, size_bytes, storage_key)
-                     values ($1,$2,$3,$4,$5,$6)`, [ORG, message.id, a.name, a.type, a.size, a.partId]);
-            // Permanently save everything written since "begin"
+                     values ($1,$2,$3,$4,$5,$6)`, [ORG, message.id, a.name, a.type, a.size, key]);
+            }
             await client.query("commit");
             saved++;
         } catch (err) {
-            // Undo everything written since "begin" if any step failed
             await client.query("rollback");
             throw err;
         } finally {
-            // Always give the borrowed connection back to the pool so the app doesn't run out of connections
             client.release();
         }
     }
-    return { saved, skipped: list.length - saved };
+
+    // move the bookmark only after everything above was saved
+    await db.query("update mailboxes set sync_cursor=$2, last_checked_at=now() where organization_id=$1",
+        [ORG, String(started)]);
+    return { saved, skipped: ids.length - saved };
 }

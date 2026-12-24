@@ -16,7 +16,9 @@ export async function saveMailbox(provider: Provider, email: string, refreshToke
          values ($1,$2,$3,$4,$5)
          on conflict (organization_id) do update set email_address = excluded.email_address,
            provider = excluded.provider, token_ref = excluded.token_ref,
-           status = 'connected', connected_at = now()`, [ORG, email, provider, REF, USER]);
+                      status = 'connected', connected_at = now(),
+           sync_cursor = case when mailboxes.email_address = excluded.email_address
+             then mailboxes.sync_cursor end`, [ORG, email, provider, REF, USER]);
 }
 
 export async function getMailbox() {
