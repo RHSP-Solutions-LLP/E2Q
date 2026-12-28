@@ -9,7 +9,8 @@ const ORG = 1; // until we add login
 
 export async function chooseProduct(form: FormData) {
     await db.query(
-        `update line_items set product_id=$3, confirmed_at=now()
+        `update line_items set product_id=$3, confirmed_at=now(),
+           missing_detail = case when quantity is null then 'Quantity not given' end
          where organization_id=$1 and id=$2
            and exists (select 1 from products where organization_id=$1 and id=$3 and is_active)`,
         [ORG, String(form.get("line")), String(form.get("product"))]);

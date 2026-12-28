@@ -10,7 +10,7 @@ export async function listSaved() {
     const { rows } = await db.query(
         // join combines each email row (m) with its matching enquiry row (e) using enquiry_id
         `select * from (
-            select m.provider_message_id as id, e.reference, e.status, e.has_new_reply, m.from_name, m.from_email, m.subject,
+            select m.provider_message_id as id, e.reference, e.status, e.has_new_reply, e.type, e.intent, e.priority, m.from_name, m.from_email, m.subject,
                 (select max(x.sent_at) from messages x
                   where x.enquiry_id = e.id and x.direction = 'incoming') as sent_at
             from messages m join enquiries e on e.id = m.enquiry_id
@@ -32,6 +32,8 @@ export async function listSaved() {
         // Turns database values like "needs_clarification" into display text like "Needs clarification"
         status: (r.status === "stp_ready" ? "STP Ready" : r.status[0].toUpperCase() + r.status.slice(1).replaceAll("_", " ")) as string,
         newReply: r.has_new_reply as boolean,
+        tag: r.type === "general" ? "General" : r.intent === "firm" ? "Firm" : r.intent === "budgetary" ? "Budgetary" : "",
+        priority: r.type ? (r.priority >= 80 ? "High" : r.priority >= 50 ? "Medium" : "Low") : "",
     }));
 }
 

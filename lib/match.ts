@@ -54,7 +54,10 @@ export async function matchEnquiry(enquiryId: string) {
 
             const question = [l.missing_detail, answer.missing_detail].filter(Boolean).join(" | ") || null;
             await client.query(
-                "update line_items set product_id=$2, match_confidence=$3, missing_detail=$4 where id=$1",
+                `update line_items set product_id=$2::bigint, match_confidence=$3,
+                   missing_detail = case when $2::bigint is null then $4
+                                         when quantity is null then 'Quantity not given' end
+                 where id=$1`,
                 [l.id, matched ? best.id : null, best?.confidence ?? 0, question]);
 
             report.push({ text: l.customer_text as string, matched, options, question: answer.missing_detail });
