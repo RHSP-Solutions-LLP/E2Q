@@ -51,9 +51,20 @@ async function run() {
            and not exists (select 1 from line_items l where l.enquiry_id=e.id
                  and (l.product_id is null or l.quantity is null or l.missing_detail is not null))`, [ORG]);
 
+    await settle();
     return { done, failed };
 }
-
+// Nothing left to ask, so the enquiry is Processed.
+// A question on an item you chose yourself (confirmed_at) counts as answered
+export async function settle() {
+    await db.query(
+        `update enquiries e set status='processed'
+         where e.organization_id=$1 and e.status in ('needs_clarification', 'awaiting_reply')
+           and exists (select 1 from line_items l where l.enquiry_id=e.id)
+           and not exists (select 1 from line_items l where l.enquiry_id=e.id
+                 and (l.product_id is null or l.quantity is null
+                      or (l.missing_detail is not null and l.confirmed_at is null)))`, [ORG]);
+}
 async function processOne(id: string) {
     const { rows: [m] } = await db.query(
         `select id, subject, body, from_name, from_email, sent_at from messages

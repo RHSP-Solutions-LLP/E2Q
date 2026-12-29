@@ -1,27 +1,44 @@
+
 "use server";
 // What the buttons on the enquiry page do
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getClarification, saveDraft, sendDraft, writeDraft } from "@/lib/clarify";
+import { settle } from "@/lib/extract";
 
 const ORG = 1; // until we add login
 
-export async function chooseProduct(form: FormData) {
-    await db.query(
-        `update line_items set product_id=$3, confirmed_at=now(),
-           missing_detail = case when quantity is null then 'Quantity not given' end
-         where organization_id=$1 and id=$2
-           and exists (select 1 from products where organization_id=$1 and id=$3 and is_active)`,
-        [ORG, String(form.get("line")), String(form.get("product"))]);
-    // an unsent draft may now ask something already answered, so throw it away
+// After you change an item: drop the old draft, update the status, redraw the page
+async function itemChanged(line: string) {
     await db.query(
         `delete from messages where organization_id=$1 and state='draft'
-           and enquiry_id = (select enquiry_id from line_items where organization_id=$1 and id=$2)`,
-        [ORG, String(form.get("line"))]);
+           and enquiry_id = (select enquiry_id from line_items where organization_id=$1 and id=$2)`, [ORG, line]);
+    await settle();
     revalidatePath("/enquiries/[id]", "page");
 }
 
+export async function chooseProduct(form: FormData) {
+    const line = String(form.get("line"));
+    await db.query(
+        `update line_items set product_id=$3, confirmed_at=now()
+         where organization_id=$1 and id=$2
+           and exists (select 1 from products where organization_id=$1 and id=$3 and is_active)`,
+        [ORG, line, String(form.get("product"))]);
+    await itemChanged(line);
+}
+
+export async function setQuantity(form: FormData) {
+    const line = String(form.get("line"));
+    const quantity = Number(form.get("quantity"));
+    if (!Number.isFinite(quantity) || quantity <= 0) return; // the browser blocks this too
+    // only the "Quantity not given" note is answered; a product question stays
+    await db.query(
+        `update line_items set quantity=$3,
+           missing_detail = nullif(regexp_replace(missing_detail, 'Quantity not given( \\\\| )?', ''), '')
+         where organization_id=$1 and id=$2`, [ORG, line, quantity]);
+    await itemChanged(line);
+}
 // Runs a step, then shows the Ask customer tab (with the error, if it failed)
 async function askTab(form: FormData, step: () => Promise<void>) {
     let error = "";

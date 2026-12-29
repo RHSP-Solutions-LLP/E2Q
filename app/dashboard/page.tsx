@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { listSaved } from "@/lib/emails";
 import RefreshButton from "@/components/RefreshButton";
+import AutoRefresh from "@/components/AutoRefresh";
 
 export const dynamic = "force-dynamic"; // always read fresh data
 
@@ -59,6 +60,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                     <p className="text-sm text-muted">Command centre</p>
                     <h1 className="text-4xl font-semibold tracking-tight">Dashboard</h1>
                 </div>
+                <AutoRefresh />
                 <RefreshButton />
             </div>
 

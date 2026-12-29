@@ -50,8 +50,8 @@ export default async function Enquiry({ params, searchParams }: {
                 </div>
                 <InfoDrawer rows={details} />
             </div>
-            <div className="mt-4 grid grid-cols-[3fr_2fr] gap-4">
-                <section className="min-w-0 rounded-3xl bg-white p-8 shadow-soft">
+            <div className="mt-4 grid grid-cols-[2.2fr_2.8fr] gap-4">
+                <section className="sticky top-24 max-h-[calc(100vh-7rem)] min-w-0 self-start overflow-y-auto rounded-3xl bg-white p-6 shadow-soft">
                     <h1 className="text-xl font-semibold">{email.subject}</h1>
                     <Thread id={email.id} />
                 </section>
