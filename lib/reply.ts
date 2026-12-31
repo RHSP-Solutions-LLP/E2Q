@@ -74,6 +74,9 @@ async function readOne(m: { id: string; enquiry_id: string; body: string }) {
             if (!line) continue;
             if (c.remove) {
                 await client.query("delete from match_candidates where line_item_id=$1", [line.id]);
+                await client.query(
+                    `delete from quote_lines ql using quotes q
+                     where ql.quote_id = q.id and ql.line_item_id = $1 and q.sent_at is null`, [line.id]);
                 await client.query("update extracted_fields set line_item_id=null where line_item_id=$1", [line.id]);
                 await client.query("delete from line_items where id=$1", [line.id]);
                 notes.push(`Customer dropped "${line.customer_text}" (they wrote: "${c.quoted_text}")`);

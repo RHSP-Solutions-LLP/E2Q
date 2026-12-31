@@ -36,6 +36,7 @@ const tagPill: Record<string, string> = {
     General: "bg-[#E5E7EB] text-[#374151]",
 };
 
+const quoteStatuses = new Set(["STP Ready", "Pending approval", "Director approved", "Email sent"]);
 const cols = "grid grid-cols-[130px_180px_minmax(0,1fr)_160px_110px_180px_70px] items-center gap-3 px-6";
 const card = "rounded-3xl bg-white shadow-soft";
 
@@ -162,26 +163,45 @@ export default async function Dashboard({ searchParams }: {
                         </div>
                     )}
 
-                    {shown.map((e) => (
-                        <Link key={e.id} href={`/enquiries/${e.id}`}
-                            className={`${cols} h-[72px] border-b border-outline text-sm hover:bg-elevated`}>
-                            <span>{e.reference}</span>
-                            <span className="min-w-0">
-                                <span className="block truncate">{e.sender}</span>
-                                {e.company && <span className="block truncate text-xs text-muted">{e.company}</span>}
-                            </span>
-                            <span className="line-clamp-2">
-                                {e.newReply && <b className="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs text-white">New reply</b>}
-                                {e.subject}
-                            </span>
-                            <span>
-                                {e.tag ? <span className={`w-fit rounded-full px-3 py-1 text-xs ${tagPill[e.tag]}`}>{e.tag}</span> : "—"}
-                            </span>
-                            <span>{e.time}</span>
-                            <span className={`w-fit rounded-full px-3 py-1 text-xs ${pill[e.status]}`}>{e.status}</span>
-                            <span>{e.priority || "—"}</span>
-                        </Link>
-                    ))}
+                    {shown.map((e) => {
+                        const rowHref = quoteStatuses.has(e.status) ? `/quotes/${e.enquiryId}` : `/enquiries/${e.id}`;
+                        const relatedHref = e.relatedId && e.relatedEmailId
+                            ? (["stp_ready", "pending_approval", "director_approved", "sent"].includes(e.relatedStatus ?? "")
+                                ? `/quotes/${e.relatedId}` : `/enquiries/${encodeURIComponent(e.relatedEmailId)}`)
+                            : null;
+                        return (
+                            <div key={e.id}
+                                className={`${cols} relative h-[72px] border-b border-outline text-sm ${e.reading ? "pointer-events-none opacity-60" : "hover:bg-elevated"}`}>
+                                {!e.reading && <Link href={rowHref} aria-label={e.reference} className="absolute inset-0" />}
+                                <span>{e.reference}</span>
+                                <span className="min-w-0">
+                                    <span className="block truncate">{e.sender}</span>
+                                    {e.company && <span className="block truncate text-xs text-muted">{e.company}</span>}
+                                </span>
+                                <span className="min-w-0">
+                                    <span className="line-clamp-2">
+                                        {e.newReply && <b className="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs text-white">New reply</b>}
+                                        {e.subject}
+                                    </span>
+                                    {e.relatedRef && relatedHref && (e.reading ? (
+                                        <span className="mt-0.5 block w-fit text-xs font-medium text-accent">
+                                            May belong to {e.relatedRef}
+                                        </span>
+                                    ) : (
+                                        <Link href={relatedHref} className="relative z-10 mt-0.5 block w-fit text-xs font-medium text-accent underline">
+                                            May belong to {e.relatedRef}
+                                        </Link>
+                                    ))}
+                                </span>
+                                <span>
+                                    {e.tag ? <span className={`w-fit rounded-full px-3 py-1 text-xs ${tagPill[e.tag]}`}>{e.tag}</span> : "—"}
+                                </span>
+                                <span>{e.time}</span>
+                                <span className={`w-fit rounded-full px-3 py-1 text-xs ${pill[e.status]}`}>{e.status}</span>
+                                <span>{e.priority || "—"}</span>
+                            </div>
+                        );
+                    })}
                 </div>
             </div>
         </main>

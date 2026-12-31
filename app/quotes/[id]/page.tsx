@@ -4,10 +4,14 @@ import { notFound } from "next/navigation";
 import DateBox from "@/components/DateBox";
 import DiscountBox from "@/components/DiscountBox";
 import History from "@/components/History";
+import ReadingReply from "@/components/ReadingReply";
+import Recipients from "@/components/Recipients";
 import Submit from "@/components/Submit";
 import Thread from "@/components/Thread";
+import { getReplyAllCc } from "@/lib/clarify";
 import { db } from "@/lib/db";
 import { getSaved } from "@/lib/emails";
+import { isReading } from "@/lib/lock";
 import { approvalFor, calculate, getDraft } from "@/lib/quote";
 import { quoteHtml } from "@/lib/quote-html";
 import { approve, needClarification, saveDraft, send, sendForApproval } from "@/app/quotes/actions";
@@ -21,6 +25,7 @@ export default async function Quotation({ params, searchParams }:
     const { id } = await params;
     const { error } = await searchParams;
     if (!/^\d+$/.test(id)) notFound();
+    if (await isReading(id)) return <ReadingReply />;
     const { rows: [e] } = await db.query(
         `select e.reference, e.status, o.name as org_name, c.name as customer, p.name as contact,
                 m.provider_message_id, m.from_name, m.from_email
@@ -43,6 +48,9 @@ export default async function Quotation({ params, searchParams }:
         const sentLines = sent
             ? (await db.query("select * from quote_lines where quote_id=$1 order by id", [sent.id])).rows
             : [];
+        const { rows: [sentMsg] } = await db.query(
+            `select to_email, cc_email from messages where organization_id=$1 and enquiry_id=$2
+             and direction='outgoing' and state='sent' order by sent_at desc, id desc limit 1`, [ORG, id]);
         const sentOn = sent
             ? (sent.sent_at as Date).toLocaleString("en-IN", {
                 day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata",
@@ -95,6 +103,7 @@ export default async function Quotation({ params, searchParams }:
                             <p className="text-muted">Sent quotation not found.</p>
                         ) : (
                             <>
+                                <div className="mb-3"><Recipients to={sentMsg?.to_email ?? email.from} cc={sentMsg?.cc_email ?? ""} readOnly /></div>
                                 <p className="mb-4 text-xs font-medium text-muted">Sent on {sentOn}</p>
                                 <div className="min-w-0 w-full" dangerouslySetInnerHTML={{ __html: billHtml }} />
                             </>
@@ -107,6 +116,7 @@ export default async function Quotation({ params, searchParams }:
     }
 
     const draft = await getDraft(id);
+    const defaultCc = await getReplyAllCc(id, e.from_email);
     const q = await calculate(id, draft?.discounts, draft?.gst);
     const approval = approvalFor(draft, q);
     const blocked = q.problems.length > 0;
@@ -138,7 +148,7 @@ export default async function Quotation({ params, searchParams }:
 
                 <section className="min-w-0 self-start rounded-3xl bg-white p-6 text-sm shadow-soft">
                     <h2 className="text-base font-semibold">Quotation email</h2>
-                    <p className="mt-1 text-xs text-muted">To {email.from}</p>
+                    <Recipients to={email.from} cc={defaultCc} form="mail" />
                     {/* belongs to the form at the bottom, so every button saves it */}
                     <textarea form="mail" name="message" defaultValue={message} rows={6} aria-label="Message"
                         className="mt-3 w-full rounded-2xl border border-outline p-4 outline-none focus:border-accent" />

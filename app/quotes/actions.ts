@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { isSent } from "@/lib/lock";
+import { isLocked } from "@/lib/lock";
 import { logActivity } from "@/lib/log";
 import { getDraft, saveQuote } from "@/lib/quote";
 import { sendQuote } from "@/lib/send-quote";
@@ -19,9 +19,10 @@ async function persist(form: FormData) {
     if (line) discounts[line] = Number(form.get("discount"));
     const gst = form.get("gst");
     const message = form.get("message") === null ? null : String(form.get("message")).replace(/\r\n/g, "\n");
+    const cc = form.has("cc") ? String(form.get("cc")) : undefined;
 
     const q = await saveQuote(enquiry, discounts, message ?? draft?.message ?? null,
-        gst === null ? draft?.gst : Number(gst));
+        gst === null ? draft?.gst : Number(gst), cc);
 
     const valid = String(form.get("valid") ?? "");
     if (/^\d{4}-\d{2}-\d{2}$/.test(valid)) {
@@ -50,14 +51,14 @@ async function finish(enquiry: string, approval: string) {
 // used by the discount, GST and date boxes, and the Save button
 export async function saveDraft(form: FormData) {
     const enquiry = String(form.get("enquiry"));
-    if (await isSent(enquiry)) redirect(`/quotes/${enquiry}`);
+    if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     const { approval } = await persist(form);
     await finish(enquiry, approval);
 }
 
 export async function sendForApproval(form: FormData) {
     const enquiry = String(form.get("enquiry"));
-    if (await isSent(enquiry)) redirect(`/quotes/${enquiry}`);
+    if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     let { id, approval } = await persist(form);
     if (approval === "needed") {
         await db.query("update quotes set approval_status='pending' where id=$1", [id]);
@@ -70,7 +71,7 @@ export async function sendForApproval(form: FormData) {
 // Stands in for the Director until we add login
 export async function approve(form: FormData) {
     const enquiry = String(form.get("enquiry"));
-    if (await isSent(enquiry)) redirect(`/quotes/${enquiry}`);
+    if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     let { id, approval } = await persist(form);
     if (approval === "pending") {
         await db.query("update quotes set approval_status='approved' where id=$1", [id]);
@@ -82,12 +83,13 @@ export async function approve(form: FormData) {
 
 export async function send(form: FormData) {
     const enquiry = String(form.get("enquiry"));
-    if (await isSent(enquiry)) redirect(`/quotes/${enquiry}`);
+    if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
+    const cc = form.has("cc") ? String(form.get("cc")) : undefined;
     const { id, approval } = await persist(form);
     if (approval === "needed" || approval === "pending") return finish(enquiry, approval);
     let error = "";
     try {
-        await sendQuote(id);
+        await sendQuote(id, cc);
         await logActivity(enquiry, "sent the quotation");
     } catch (err) {
         console.error(err);
@@ -101,7 +103,7 @@ export async function send(form: FormData) {
 // Back to the line items, to change a product or quantity
 export async function needClarification(form: FormData) {
     const enquiry = String(form.get("enquiry"));
-    if (await isSent(enquiry)) redirect(`/quotes/${enquiry}`);
+    if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     await logActivity(enquiry, "clicked Need clarification");
     redirect(`/enquiries/${encodeURIComponent(String(form.get("email")))}`);
 }

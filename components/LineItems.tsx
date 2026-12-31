@@ -1,42 +1,15 @@
 // The right side of the enquiry page: one card per item, with quantity, price and total
-import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
-import { chooseProduct } from "@/app/enquiries/[id]/actions";
+import { chooseProduct, setQuantity } from "@/app/enquiries/[id]/actions";
 import QtyBox from "@/components/QtyBox";
-import { db } from "@/lib/db";
 import { findProducts, type getEnquiry, type Product } from "@/lib/enquiry";
-import { isSent } from "@/lib/lock";
 import Link from "next/link";
 type Data = NonNullable<Awaited<ReturnType<typeof getEnquiry>>>;
 type Line = Data["lines"][number];
-
-const ORG = 1; // until we add login
 
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const rupees = (price: string | null | undefined) => price ? money(Number(price)) : "No price";
 // quantity x price, or 0 while either is missing
 const total = (l: Line) => Number(l.quantity ?? 0) * Number(l.product?.price ?? 0);
-
-// Saves the quantity typed in a row
-async function saveQuantity(form: FormData) {
-    "use server";
-    const line = String(form.get("line"));
-    const { rows: [item] } = await db.query(
-        "select enquiry_id from line_items where organization_id=$1 and id=$2", [ORG, line]);
-    if (item && await isSent(item.enquiry_id)) redirect(`/quotes/${item.enquiry_id}`);
-    const quantity = Number(form.get("quantity"));
-    if (!(quantity > 0 && quantity < 1e9)) return;
-    await db.query(
-        `update line_items set quantity=$3,
-           missing_detail = case when product_id is null
-             then nullif(regexp_replace(missing_detail, 'Quantity not given( \\| )?', ''), '') end
-         where organization_id=$1 and id=$2`, [ORG, line, quantity]);
-    // an unsent draft may still ask for the quantity, so throw it away
-    await db.query(
-        `delete from messages where organization_id=$1 and state='draft'
-           and enquiry_id = (select enquiry_id from line_items where organization_id=$1 and id=$2)`, [ORG, line]);
-    revalidatePath("/enquiries/[id]", "page");
-}
 
 const SHAPES = {
     info: { color: "text-green-600", label: "Match details", path: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.25 8.5h2.5V17h-2.5zM12 6.2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" },
@@ -115,7 +88,7 @@ async function Row({ l, search }: { l: Line; search: { line?: string; q?: string
             <div className="ml-9 mt-3 grid grid-cols-3 gap-4 rounded-xl bg-elevated px-4 py-3">
                 <div>
                     <p className="text-xs text-muted">Quantity</p>
-                    <QtyBox key={String(l.quantity)} line={l.id} unit={l.unit} action={saveQuantity}
+                    <QtyBox key={String(l.quantity)} line={l.id} unit={l.unit} action={setQuantity}
                         saved={l.quantity ? String(Number(l.quantity)) : ""} />
                 </div>
                 <div>

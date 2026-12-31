@@ -9,7 +9,7 @@ type Part = {
     partId?: string; mimeType: string; filename?: string; headers?: Header[]; parts?: Part[];
     body?: { data?: string; attachmentId?: string; size?: number };
 };
-type Message = { id: string; internalDate: string; payload: Part };
+type Message = { id: string; threadId?: string; internalDate: string; payload: Part };
 
 async function gmail(path: string) {
     const token = await accessToken("gmail");
@@ -23,6 +23,8 @@ async function gmail(path: string) {
 }
 // Finds a named email header (like "from" or "subject") ignoring upper/lower case
 const headerOf = (p: Part, n: string) => p.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "";
+const headersOf = (p: Part, n: string) =>
+    (p.headers ?? []).filter((h) => h.name.toLowerCase() === n).map((h) => h.value).join(", ");
 // Turns Gmail's nested tree of email parts (body, attachments, images) into one flat list
 const flatten = (p: Part): Part[] => [p, ...(p.parts ?? []).flatMap(flatten)];
 
@@ -99,7 +101,9 @@ export async function getEmail(id: string) {
 
     return {
         ...toEmail(m),
-        to: headerOf(m.payload, "to"),
+        to: headersOf(m.payload, "to"),
+        cc: headersOf(m.payload, "cc"),
+        threadId: m.threadId ?? null,
         html,
         attachments: parts
             .filter((p) => p.filename && !inline.has(p))
@@ -134,6 +138,6 @@ export async function listIds(since: Date | null) {
 }
 
 // Gmail sending comes later (it needs its own permission)
-export async function sendReply(_messageId: string, _to: string, _subject: string, _text: string, _html?: string): Promise<void> {
+export async function sendReply(_messageId: string, _to: string, _subject: string, _text: string, _html?: string, _cc?: string): Promise<void> {
     throw new Error("Sending from Gmail is not set up yet");
 }

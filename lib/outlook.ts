@@ -29,7 +29,8 @@ async function graph(path: string) {
 
 type Person = { emailAddress: { name: string; address: string } };
 type Msg = {
-    id: string; subject: string; receivedDateTime: string; from?: Person; toRecipients?: Person[];
+    id: string; conversationId?: string; subject: string; receivedDateTime: string;
+    from?: Person; toRecipients?: Person[]; ccRecipients?: Person[];
     body?: { contentType: string; content: string }; hasAttachments?: boolean;
 };
 type File = { id: string; name: string; contentType: string; size: number; contentId?: string; contentBytes?: string };
@@ -68,7 +69,7 @@ export async function listEmails() {
 
 // Fetches one full Outlook email, embeds inline images into the HTML, and returns downloadable attachments
 export async function getEmail(id: string) {
-    const m: Msg | null = await graph(messagePath(id) + "?$select=id,subject,from,toRecipients,receivedDateTime,body,hasAttachments");
+    const m: Msg | null = await graph(messagePath(id) + "?$select=id,subject,from,toRecipients,ccRecipients,conversationId,receivedDateTime,body,hasAttachments");
     if (!m) return null;
     let html = m.body?.content ?? "";
     // Escape & and < in plain-text emails so the browser never mistakes text for HTML tags
@@ -86,7 +87,9 @@ export async function getEmail(id: string) {
 
     return {
         ...toEmail(m),
-        to: (m.toRecipients ?? []).map((p) => p.emailAddress.address).join(", "),
+        to: (m.toRecipients ?? []).map((p) => p.emailAddress.address).filter(Boolean).join(", "),
+        cc: (m.ccRecipients ?? []).map((p) => p.emailAddress.address).filter(Boolean).join(", "),
+        threadId: m.conversationId ?? null,
         html,
         attachments: rest.map((f) => ({ partId: f.id, name: f.name, type: f.contentType, size: f.size })),
     };
@@ -113,9 +116,10 @@ export async function listIds(since: Date | null) {
 }
 
 // Sends our answer as a reply to the customer's email
-export async function sendReply(messageId: string, to: string, subject: string, text: string, fullHtml?: string) {
+export async function sendReply(messageId: string, to: string, subject: string, text: string, fullHtml?: string, cc?: string) {
     const token = await accessToken("microsoft_365");
     if (!token) throw new Error("Outlook is not connected");
+    const ccList = [...(cc ?? "").matchAll(/[^\s<>,;"']+@[^\s<>,;"']+/g)].map((m) => m[0]);
     const html = fullHtml ?? text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>"); const res = await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(messageId)}/reply`, {
         method: "POST", cache: "no-store",
         headers: { Authorization: `Bearer ${token}`, Prefer: 'IdType="ImmutableId"', "Content-Type": "application/json" },
@@ -123,6 +127,7 @@ export async function sendReply(messageId: string, to: string, subject: string, 
             message: {
                 subject,
                 toRecipients: [{ emailAddress: { address: to } }], // exactly the address shown on screen
+                ...(ccList.length ? { ccRecipients: ccList.map((address) => ({ emailAddress: { address } })) } : {}),
                 body: { contentType: "HTML", content: html },
             },
         }),

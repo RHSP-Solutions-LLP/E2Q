@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getClarification, saveDraft, sendDraft, writeDraft } from "@/lib/clarify";
 import { settle } from "@/lib/extract";
-import { isSent } from "@/lib/lock";
+import { isLocked } from "@/lib/lock";
 import { logActivity } from "@/lib/log";
 
 const ORG = 1; // until we add login
@@ -38,7 +38,7 @@ async function draftEnquiry(draftId: string) {
 export async function chooseProduct(form: FormData) {
     const line = String(form.get("line"));
     const before = await lineNow(line);
-    if (before && await isSent(before.enquiry_id)) redirect(`/quotes/${before.enquiry_id}`);
+    if (before && await isLocked(before.enquiry_id)) redirect(`/quotes/${before.enquiry_id}`);
     await db.query(
         `update line_items set product_id=$3, confirmed_at=now()
          where organization_id=$1 and id=$2
@@ -53,7 +53,7 @@ export async function chooseProduct(form: FormData) {
 export async function setQuantity(form: FormData) {
     const line = String(form.get("line"));
     const before = await lineNow(line);
-    if (before && await isSent(before.enquiry_id)) redirect(`/quotes/${before.enquiry_id}`);
+    if (before && await isLocked(before.enquiry_id)) redirect(`/quotes/${before.enquiry_id}`);
     const quantity = Number(form.get("quantity"));
     if (!(quantity > 0 && quantity < 1e9)) return; // the browser blocks this too
     // an item with a product has nothing left to ask; without one, its product question stays
@@ -77,7 +77,7 @@ async function askTab(form: FormData, step: () => Promise<void>) {
 // Opening the tab writes the first draft
 export async function openAsk(form: FormData) {
     const id = String(form.get("enquiry"));
-    if (await isSent(id)) redirect(`/quotes/${id}`);
+    if (await isLocked(id)) redirect(`/quotes/${id}`);
     await askTab(form, async () => {
         const m = await getClarification(id);
         // after the customer replies, the old email is history, so write a new one
@@ -88,20 +88,22 @@ export async function openAsk(form: FormData) {
 
 export async function rewrite(form: FormData) {
     const id = String(form.get("enquiry"));
-    if (await isSent(id)) redirect(`/quotes/${id}`);
+    if (await isLocked(id)) redirect(`/quotes/${id}`);
     await askTab(form, () => writeDraft(id));
 }
 
 export async function save(form: FormData) {
     const draft = String(form.get("draft"));
     const enquiry = await draftEnquiry(draft) ?? String(form.get("enquiry") ?? "");
-    if (await isSent(enquiry)) redirect(`/quotes/${enquiry}`);
-    await askTab(form, () => saveDraft(draft, String(form.get("body"))));
+    if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
+    const cc = form.has("cc") ? String(form.get("cc")) : undefined;
+    await askTab(form, () => saveDraft(draft, String(form.get("body")), cc));
 }
 
 export async function send(form: FormData) {
     const draft = String(form.get("draft"));
     const enquiry = await draftEnquiry(draft) ?? String(form.get("enquiry") ?? "");
-    if (await isSent(enquiry)) redirect(`/quotes/${enquiry}`);
-    await askTab(form, () => sendDraft(draft, String(form.get("body"))));
+    if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
+    const cc = form.has("cc") ? String(form.get("cc")) : undefined;
+    await askTab(form, () => sendDraft(draft, String(form.get("body")), cc));
 }

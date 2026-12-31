@@ -1,13 +1,14 @@
 // Turns a saved quote into an email and sends it as a reply to the enquiry
 import { db } from "@/lib/db";
+import { cleanEmails, getReplyAllCc } from "@/lib/clarify";
 import { mail } from "@/lib/mail";
-import { quoteHtml } from "@/lib/quote-html";
+import { quoteHtml, splitSignOff } from "@/lib/quote-html";
 
 const ORG = 1; // until we add login
 
 const inr = (n: unknown) => `₹${Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export async function sendQuote(quoteId: string) {
+export async function sendQuote(quoteId: string, ccOverride?: string) {
     // mark it sent first, so a double click cannot send it twice
     const { rows: [q] } = await db.query(
         `update quotes set sent_at=now() where organization_id=$1 and id=$2 and sent_at is null
@@ -58,17 +59,23 @@ export async function sendQuote(quoteId: string) {
         });
 
         // the same thing as plain text, for our own conversation view
-        const text = [message, "", `Quotation ${m.reference}`,
+        const [intro, sign] = splitSignOff(message);
+        const text = [intro, "", `Quotation ${m.reference}`,
             ...lines.map((l) => `${l.name}: ${Number(l.quantity)} x ${inr(l.list_price)}, ${Number(l.discount_percent)}% off = ${inr(l.line_total)}`),
-            ...totals.map(([label, value]) => `${label}: ${inr(value)}`), `Valid till ${validTill}.`].join("\n");
+            ...totals.map(([label, value]) => `${label}: ${inr(value)}`), `Valid till ${validTill}.`,
+            ...(sign ? ["", sign] : [])].join("\n");
         const subject = `Re: ${m.subject} [${m.reference}]`;
 
+        // use explicit override or saved quotes.cc_email ("" = cleared); reply-all only if never saved (null)
+        const cc = ccOverride !== undefined
+            ? cleanEmails(ccOverride)
+            : (q.cc_email !== null ? cleanEmails(q.cc_email) : await getReplyAllCc(q.enquiry_id, m.from_email));
         const provider = await mail();
-        await provider.sendReply(m.id, m.from_email, subject, text, html);
+        await provider.sendReply(m.id, m.from_email, subject, text, html, cc || undefined);
 
         await db.query(
-            `insert into messages (organization_id, enquiry_id, direction, state, from_email, to_email, subject, body, sent_at)
-             values ($1,$2,'outgoing','sent',$3,$4,$5,$6,now())`, [ORG, q.enquiry_id, m.to_email, m.from_email, subject, text]);
+            `insert into messages (organization_id, enquiry_id, direction, state, from_email, to_email, cc_email, subject, body, sent_at)
+             values ($1,$2,'outgoing','sent',$3,$4,$5,$6,$7,now())`, [ORG, q.enquiry_id, m.to_email, m.from_email, cc || null, subject, text]);
         await db.query("update enquiries set status='sent' where organization_id=$1 and id=$2", [ORG, q.enquiry_id]);
     } catch (err) {
         await db.query("update quotes set sent_at=null where id=$1", [quoteId]); // it did not go

@@ -13,11 +13,15 @@ export type Product = { id: string; sku: string; name: string; price: string | n
 export async function getEnquiry(providerMessageId: string) {
     const { rows: [e] } = await db.query(
         `select e.id, e.reference, e.status, e.type, e.intent, e.priority, c.name as customer, c.source as customer_source,
-                p.name as contact, p.email, p.phone
+                p.name as contact, p.email, p.phone,
+                rel.id as related_id, rel.reference as related_ref, rel.status as related_status,
+                (select rm.provider_message_id from messages rm
+                  where rm.enquiry_id = rel.id and rm.direction = 'incoming' order by rm.id limit 1) as related_email_id
          from messages m
          join enquiries e on e.id = m.enquiry_id
          left join customers c on c.id = e.customer_id
          left join contacts p on p.id = e.contact_id
+         left join enquiries rel on rel.id = e.related_enquiry_id and rel.organization_id = e.organization_id
          where m.organization_id=$1 and m.provider_message_id=$2`, [ORG, decodeURIComponent(providerMessageId)]);
     if (!e) return null;
 

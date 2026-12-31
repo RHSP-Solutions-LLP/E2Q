@@ -8,8 +8,10 @@ import { notFound, redirect } from "next/navigation";
 import { getSaved } from "@/lib/emails";
 import { getEnquiry } from "@/lib/enquiry";
 import { db } from "@/lib/db";
+import { isReading } from "@/lib/lock";
 import LineItems from "@/components/LineItems";
 import InfoDrawer, { type Row } from "@/components/InfoDrawer";
+import ReadingReply from "@/components/ReadingReply";
 import Thread from "@/components/Thread";
 
 // Loads one email by the id in the URL, or shows the 404 page
@@ -20,6 +22,7 @@ export default async function Enquiry({ params, searchParams }: {
     const email = await getSaved(id);
     const data = await getEnquiry(id);
     if (!email || !data) notFound();
+    if (await isReading(data.enquiry.id)) return <ReadingReply />;
     if (data.enquiry.status === "sent") redirect(`/quotes/${data.enquiry.id}`);
     await db.query("update enquiries set has_new_reply=false where organization_id=1 and id=$1", [data.enquiry.id]);
 
@@ -58,6 +61,15 @@ export default async function Enquiry({ params, searchParams }: {
                     {e.customer_source === "enquiry" && (
                         <span className="rounded-full bg-[#FEF3C7] px-3 py-1 text-xs font-medium text-[#92400E]">New from email</span>
                     )}
+                </div>
+            )}
+            {e.related_ref && e.related_email_id && (
+                <div className="mt-3 rounded-2xl bg-[#FEF3C7] px-5 py-2.5 text-sm text-[#92400E]">
+                    May belong to{" "}
+                    <Link href={e.related_status === "sent" ? `/quotes/${e.related_id}` : `/enquiries/${encodeURIComponent(e.related_email_id)}`}
+                        className="font-semibold underline">
+                        {e.related_ref}
+                    </Link>
                 </div>
             )}
             <div className="mt-4 grid grid-cols-[2.2fr_2.8fr] gap-4">

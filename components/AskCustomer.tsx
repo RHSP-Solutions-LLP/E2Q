@@ -1,5 +1,6 @@
 // The "Ask customer" tab: the drafted email, which you can edit and send
 import Link from "next/link";
+import Recipients from "@/components/Recipients";
 import Submit from "@/components/Submit";
 import { openAsk, rewrite, save, send } from "@/app/enquiries/[id]/actions";
 import { getClarification } from "@/lib/clarify";
@@ -37,15 +38,11 @@ export default async function AskCustomer({ enquiry, email, error }: Ids & { err
             {error && <p className="mb-3 text-xs text-accent">{error}</p>}
             {!m && <p className="text-muted">No draft yet. Click &quot;Ask customer&quot; to write one.</p>}
 
-            {m && (
-                <>
-                    <p className="text-muted">To: {m.to_email}</p>
-                    <p className="font-medium">{m.subject}</p>
-                </>
-            )}
+            {m && <p className="font-medium">{m.subject}</p>}
 
             {m?.state === "sent" && (
                 <>
+                    <Recipients to={m.to_email} cc={m.cc_email ?? ""} readOnly />
                     <p className="mt-3 whitespace-pre-wrap rounded-xl bg-elevated p-4">{m.body}</p>
                     <p className="mt-2 text-xs text-muted">
                         Sent {m.sent_at?.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}
@@ -55,12 +52,13 @@ export default async function AskCustomer({ enquiry, email, error }: Ids & { err
 
             {m?.state === "draft" && (
                 // the key makes the box show the new text after "Write again"
-                <form key={m.id} className="mt-3">
+                <form key={m.id} className="mt-3 space-y-3">
                     <Hidden enquiry={enquiry} email={email} />
                     <input type="hidden" name="draft" value={m.id} />
+                    <Recipients to={m.to_email} cc={m.cc_email ?? ""} />
                     <textarea name="body" required defaultValue={m.body} rows={16}
                         className="w-full rounded-xl border border-outline p-4" />
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Submit formAction={send} className="rounded-full bg-ink px-5 py-2 text-xs font-medium text-white">Send</Submit>
                         <Submit formAction={save} className={outline}>Save</Submit>
                         <Submit formAction={rewrite} className={outline}>Write again</Submit>

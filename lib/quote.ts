@@ -1,4 +1,5 @@
 // Works out a quotation and saves it. All money maths lives here.
+import { cleanEmails } from "@/lib/clarify";
 import { db } from "@/lib/db";
 import { decide } from "@/lib/decide";
 import { isSent } from "@/lib/lock";
@@ -103,7 +104,7 @@ export async function getDraft(enquiryId: string) {
         Object.fromEntries(lines.map((l) => [l.line_item_id, Number(l.discount_percent)]));
     return { ...quote, lines, discounts, gst: Number(quote.gst_rate) } as {
         gst: number; sent_at: Date | null; valid_until: Date | null; approval_status: Approval;
-        message: string | null; lines: QuoteLine[]; discounts: Record<string, number>;
+        message: string | null; cc_email: string | null; lines: QuoteLine[]; discounts: Record<string, number>;
     };
 }
 
@@ -118,7 +119,7 @@ export function approvalFor(draft: { approval_status: string; lines: QuoteLine[]
 }
 
 // Saves the draft. A quote that was already sent is kept, and a new version is made
-export async function saveQuote(enquiryId: string, discounts: Record<string, number> = {}, message: string | null = null, gst?: number) {
+export async function saveQuote(enquiryId: string, discounts: Record<string, number> = {}, message: string | null = null, gst?: number, cc?: string) {
     if (await isSent(enquiryId)) throw new Error("This quotation has already been sent and cannot be changed.");
     const q = await calculate(enquiryId, discounts, gst);
     if (q.problems.length) throw new Error(q.problems.join(". "));
@@ -133,22 +134,24 @@ export async function saveQuote(enquiryId: string, discounts: Record<string, num
 
         const old = draft ? (await client.query("select * from quote_lines where quote_id=$1", [draft.id])).rows : [];
         const approval = approvalFor(draft && { ...draft, lines: old }, q);
+        // keep "" when cleared; preserve last version's cc_email when cc was not submitted
+        const nextCc = cc !== undefined ? cleanEmails(cc) : (last?.cc_email ?? null);
 
         const values = [q.validDays, q.gstRate, q.subtotal, q.gstAmount, q.grandTotal, q.tradedShare,
-            approval, q.reasons, message];
+            approval, q.reasons, message, nextCc];
         let id: string;
         if (draft) {
             id = draft.id;
             await client.query(
                 `update quotes set valid_days=$2, gst_rate=$3, subtotal=$4, gst_amount=$5, grand_total=$6, traded_share=$7,
-                   approval_status=$8, approval_reasons=$9, message=coalesce($10, message), updated_at=now()
+                   approval_status=$8, approval_reasons=$9, message=coalesce($10, message), cc_email=$11, updated_at=now()
                  where id=$1`, [id, ...values]);
             await client.query("delete from quote_lines where quote_id=$1", [id]);
         } else {
             ({ rows: [{ id }] } = await client.query(
                 `insert into quotes (valid_days, gst_rate, subtotal, gst_amount, grand_total, traded_share,
-                   approval_status, approval_reasons, message, organization_id, enquiry_id, version)
-                 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
+                   approval_status, approval_reasons, message, cc_email, organization_id, enquiry_id, version)
+                 values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
                 [...values, ORG, enquiryId, (last?.version ?? 0) + 1]));
         }
         for (const l of q.lines)
