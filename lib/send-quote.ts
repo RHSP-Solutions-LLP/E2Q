@@ -2,6 +2,7 @@
 import { db } from "@/lib/db";
 import { cleanEmails, getReplyAllCc } from "@/lib/clarify";
 import { mail } from "@/lib/mail";
+import { getMailbox } from "@/lib/mailbox";
 import { quoteHtml, splitSignOff } from "@/lib/quote-html";
 
 const ORG = 1; // until we add login
@@ -70,12 +71,14 @@ export async function sendQuote(quoteId: string, ccOverride?: string) {
         const cc = ccOverride !== undefined
             ? cleanEmails(ccOverride)
             : (q.cc_email !== null ? cleanEmails(q.cc_email) : await getReplyAllCc(q.enquiry_id, m.from_email));
+        const fromEmail = (await getMailbox())?.email_address;
+        if (!fromEmail) throw new Error("No mailbox is connected");
         const provider = await mail();
         await provider.sendReply(m.id, m.from_email, subject, text, html, cc || undefined);
 
         await db.query(
             `insert into messages (organization_id, enquiry_id, direction, state, from_email, to_email, cc_email, subject, body, sent_at)
-             values ($1,$2,'outgoing','sent',$3,$4,$5,$6,$7,now())`, [ORG, q.enquiry_id, m.to_email, m.from_email, cc || null, subject, text]);
+             values ($1,$2,'outgoing','sent',$3,$4,$5,$6,$7,now())`, [ORG, q.enquiry_id, fromEmail, m.from_email, cc || null, subject, text]);
         await db.query("update enquiries set status='sent' where organization_id=$1 and id=$2", [ORG, q.enquiry_id]);
     } catch (err) {
         await db.query("update quotes set sent_at=null where id=$1", [quoteId]); // it did not go

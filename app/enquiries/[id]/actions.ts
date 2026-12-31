@@ -2,6 +2,7 @@
 // What the buttons on the enquiry page do
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getClarification, saveDraft, sendDraft, writeDraft } from "@/lib/clarify";
 import { settle } from "@/lib/extract";
@@ -36,6 +37,7 @@ async function draftEnquiry(draftId: string) {
 }
 
 export async function chooseProduct(form: FormData) {
+    await requireUser();
     const line = String(form.get("line"));
     const before = await lineNow(line);
     if (before && await isLocked(before.enquiry_id)) redirect(`/quotes/${before.enquiry_id}`);
@@ -51,6 +53,7 @@ export async function chooseProduct(form: FormData) {
 }
 
 export async function setQuantity(form: FormData) {
+    await requireUser();
     const line = String(form.get("line"));
     const before = await lineNow(line);
     if (before && await isLocked(before.enquiry_id)) redirect(`/quotes/${before.enquiry_id}`);
@@ -76,6 +79,7 @@ async function askTab(form: FormData, step: () => Promise<void>) {
 
 // Opening the tab writes the first draft
 export async function openAsk(form: FormData) {
+    await requireUser();
     const id = String(form.get("enquiry"));
     if (await isLocked(id)) redirect(`/quotes/${id}`);
     await askTab(form, async () => {
@@ -87,12 +91,14 @@ export async function openAsk(form: FormData) {
 }
 
 export async function rewrite(form: FormData) {
+    await requireUser();
     const id = String(form.get("enquiry"));
     if (await isLocked(id)) redirect(`/quotes/${id}`);
     await askTab(form, () => writeDraft(id));
 }
 
 export async function save(form: FormData) {
+    await requireUser();
     const draft = String(form.get("draft"));
     const enquiry = await draftEnquiry(draft) ?? String(form.get("enquiry") ?? "");
     if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
@@ -101,6 +107,7 @@ export async function save(form: FormData) {
 }
 
 export async function send(form: FormData) {
+    await requireUser();
     const draft = String(form.get("draft"));
     const enquiry = await draftEnquiry(draft) ?? String(form.get("enquiry") ?? "");
     if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);

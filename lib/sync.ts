@@ -24,8 +24,9 @@ export function syncEmails() {
 
 async function run() {
     const { rows: [box] } = await db.query(
-        "select sync_cursor from mailboxes where organization_id=$1 and status='connected'", [ORG]);
+        "select sync_cursor, email_address from mailboxes where organization_id=$1 and status='connected'", [ORG]);
     if (!box) return null;
+    const ourDomain = (box.email_address as string).trim().toLowerCase().split("@")[1] ?? "";
 
     const started = Date.now();
     const provider = await mail();
@@ -94,12 +95,16 @@ async function run() {
                  values ($1, next_enquiry_reference($1), $2, $3) returning id`, [ORG, e.subject, relatedId])).rows[0];
             if (original) await client.query("update enquiries set has_new_reply=true where id=$1", [original.id]);
 
+            // replies from our own company domain (when not a free provider) are saved without AI processing
+            const isInternalReply = !!original && !!ourDomain
+                && (fromEmail.split("@")[1] ?? "") === ourDomain && !FREE.includes(ourDomain);
             const { rows: [message] } = await client.query(
                 `insert into messages (organization_id, enquiry_id, direction, state, from_name,
-                   from_email, to_email, cc_email, subject, body, provider_message_id, thread_id, sent_at)
-                 values ($1,$2,'incoming','received',$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+                   from_email, to_email, cc_email, subject, body, provider_message_id, thread_id, sent_at, ai_read_at)
+                 values ($1,$2,'incoming','received',$3,$4,$5,$6,$7,$8,$9,$10,$11,
+                   case when $12::boolean then now() end) returning id`,
                 [ORG, enquiry.id, e.sender, fromEmail,
-                    e.to, e.cc || null, e.subject, e.html, id, e.threadId, e.date]);
+                    e.to, e.cc || null, e.subject, e.html, id, e.threadId, e.date, isInternalReply]);
             for (const a of e.attachments) {
                 const file = await provider.getAttachment(id, a.partId);
                 const key = file ? await saveFile(file.data) : a.partId; // some items have no file

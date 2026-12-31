@@ -26,4 +26,4 @@ export default function Recipients({ to, cc, form, readOnly }:
             </div>
         </div>
     );
-}
+}

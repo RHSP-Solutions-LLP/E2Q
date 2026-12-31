@@ -4,6 +4,7 @@
 // USED BY: Next.js. Other pages link here.
 
 import Link from "next/link";
+import { requireUser } from "@/lib/auth";
 import { listSaved } from "@/lib/emails";
 import RefreshButton from "@/components/RefreshButton";
 import AutoRefresh from "@/components/AutoRefresh";
@@ -44,6 +45,7 @@ const card = "rounded-3xl bg-white shadow-soft";
 export default async function Dashboard({ searchParams }: {
     searchParams: Promise<{ tag?: string; status?: string; range?: string; q?: string }>;
 }) {
+    await requireUser();
     const { tag, status, range, q } = await searchParams;
     const selected = tag && Object.keys(filters).includes(tag) ? tag : "Enquiries";
     const selectedStatus = status && statuses.includes(status) ? status : "";

@@ -2,23 +2,27 @@
 import { db } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 
-const ORG = 1, USER = 1, REF = "mailbox-1"; // until we add login
+const ORG = 1, REF = "mailbox-1"; // until we add multi-org
 type Provider = "gmail" | "microsoft_365";
+type Actor = { id: string; full_name: string };
 
 const saveToken = (token: string) => db.query(
     `insert into secrets (name, value) values ($1,$2)
      on conflict (name) do update set value = excluded.value`, [REF, encrypt(token)]);
 
-export async function saveMailbox(provider: Provider, email: string, refreshToken: string) {
+export async function saveMailbox(provider: Provider, email: string, refreshToken: string, user: Actor) {
     await saveToken(refreshToken);
     await db.query(
         `insert into mailboxes (organization_id, email_address, provider, token_ref, connected_by)
          values ($1,$2,$3,$4,$5)
          on conflict (organization_id) do update set email_address = excluded.email_address,
            provider = excluded.provider, token_ref = excluded.token_ref,
-                      status = 'connected', connected_at = now(),
+           connected_by = excluded.connected_by, status = 'connected', connected_at = now(),
            sync_cursor = case when mailboxes.email_address = excluded.email_address
-             then mailboxes.sync_cursor end`, [ORG, email, provider, REF, USER]);
+             then mailboxes.sync_cursor end`, [ORG, email, provider, REF, user.id]);
+    await db.query(
+        `insert into mailbox_audit (organization_id, user_id, user_name, action, provider, email_address)
+         values ($1,$2,$3,'connected',$4,$5)`, [ORG, user.id, user.full_name, provider, email]);
 }
 
 export async function getMailbox() {
@@ -29,9 +33,26 @@ export async function getMailbox() {
     return rows[0] as { provider: Provider; email_address: string; connected_at: Date; value: string } | undefined;
 }
 
-export async function removeMailbox() {
-    await db.query("update mailboxes set status = 'disconnected' where organization_id = $1", [ORG]);
+export async function removeMailbox(user: Actor) {
+    const { rows: [removed] } = await db.query(
+        "update mailboxes set status = 'disconnected' where organization_id = $1 and status = 'connected' returning provider, email_address",
+        [ORG]);
     await db.query("delete from secrets where name = $1", [REF]);
+    if (removed) {
+        await db.query(
+            `insert into mailbox_audit (organization_id, user_id, user_name, action, provider, email_address)
+             values ($1,$2,$3,'disconnected',$4,$5)`, [ORG, user.id, user.full_name, removed.provider, removed.email_address]);
+    }
+}
+
+export async function getMailboxAudit() {
+    const { rows } = await db.query(
+        `select id, user_name, action, provider, email_address, created_at
+         from mailbox_audit where organization_id = $1 order by id desc limit 20`, [ORG]);
+    return rows as {
+        id: string; user_name: string; action: "connected" | "disconnected";
+        provider: Provider; email_address: string; created_at: Date;
+    }[];
 }
 
 async function refresh(provider: Provider, stored: string) {

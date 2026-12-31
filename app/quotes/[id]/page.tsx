@@ -9,6 +9,8 @@ import Recipients from "@/components/Recipients";
 import Submit from "@/components/Submit";
 import Thread from "@/components/Thread";
 import { getReplyAllCc } from "@/lib/clarify";
+import { requireUser } from "@/lib/auth";
+import { canApproveQuote } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { getSaved } from "@/lib/emails";
 import { isReading } from "@/lib/lock";
@@ -22,6 +24,7 @@ const cols = "grid grid-cols-[minmax(0,1fr)_4.5rem_6.5rem_4rem_7rem] items-cente
 
 export default async function Quotation({ params, searchParams }:
     { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
+    const user = await requireUser();
     const { id } = await params;
     const { error } = await searchParams;
     if (!/^\d+$/.test(id)) notFound();
@@ -217,7 +220,7 @@ export default async function Quotation({ params, searchParams }:
 
                     <form id="mail" action={saveDraft} className="mt-4 flex flex-wrap justify-end gap-2">
                         <input type="hidden" name="enquiry" value={id} />
-                        {approval === "pending" && (
+                        {approval === "pending" && canApproveQuote(user.role) && (
                             <Submit formAction={approve} className={`${button} mr-auto border border-outline`}>
                                 Approve as Director
                             </Submit>

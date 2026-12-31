@@ -1,7 +1,12 @@
 // Receives an Excel file from the upload screen
+import { getUser } from "@/lib/auth";
+import { canManageSettings } from "@/lib/permissions";
 import { importFile, type Kind } from "@/lib/import";
 
 export async function POST(request: Request) {
+    const user = await getUser();
+    if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+    if (!canManageSettings(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
     const form = await request.formData();
     const kind = String(form.get("kind"));
     const file = form.get("file");

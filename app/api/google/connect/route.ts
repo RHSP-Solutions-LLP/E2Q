@@ -2,8 +2,13 @@
 //NextResponse.redirect(url) tells the browser to go to Google's sign-in page.
 //res.cookies.set(...) leaves a small note, a cookie, in the browser.
 import { NextResponse } from "next/server";
+import { getUser } from "@/lib/auth";
+import { canManageMailbox } from "@/lib/permissions";
 
 export async function GET() {
+    const user = await getUser();
+    if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+    if (!canManageMailbox(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
     const state = crypto.randomUUID();
     const url = "https://accounts.google.com/o/oauth2/v2/auth?" + new URLSearchParams({
         client_id: process.env.GOOGLE_CLIENT_ID!,

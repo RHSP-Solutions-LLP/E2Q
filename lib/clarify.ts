@@ -66,11 +66,13 @@ export async function writeDraft(enquiryId: string) {
 
     const body = await writeClarification({ name: m.from_name, items });
     const subject = `Re: ${m.subject} [${m.reference}]`;
+    const fromEmail = (await getMailbox())?.email_address;
+    if (!fromEmail) throw new Error("No mailbox is connected");
     const cc = await getReplyAllCc(enquiryId, m.from_email);
     await db.query("delete from messages where organization_id=$1 and enquiry_id=$2 and state='draft'", [ORG, enquiryId]);
     await db.query(
         `insert into messages (organization_id, enquiry_id, direction, state, from_email, to_email, cc_email, subject, body)
-         values ($1,$2,'outgoing','draft',$3,$4,$5,$6,$7)`, [ORG, enquiryId, m.to_email, m.from_email, cc || null, subject, body]);
+         values ($1,$2,'outgoing','draft',$3,$4,$5,$6,$7)`, [ORG, enquiryId, fromEmail, m.from_email, cc || null, subject, body]);
 }
 
 export async function saveDraft(draftId: string, body: string, cc?: string) {

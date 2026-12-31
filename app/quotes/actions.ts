@@ -2,6 +2,8 @@
 // What the buttons on the quotation screen do
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
+import { canApproveQuote } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { isLocked } from "@/lib/lock";
 import { logActivity } from "@/lib/log";
@@ -50,6 +52,7 @@ async function finish(enquiry: string, approval: string) {
 
 // used by the discount, GST and date boxes, and the Save button
 export async function saveDraft(form: FormData) {
+    await requireUser();
     const enquiry = String(form.get("enquiry"));
     if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     const { approval } = await persist(form);
@@ -57,6 +60,7 @@ export async function saveDraft(form: FormData) {
 }
 
 export async function sendForApproval(form: FormData) {
+    await requireUser();
     const enquiry = String(form.get("enquiry"));
     if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     let { id, approval } = await persist(form);
@@ -70,7 +74,9 @@ export async function sendForApproval(form: FormData) {
 
 // Stands in for the Director until we add login
 export async function approve(form: FormData) {
+    const user = await requireUser();
     const enquiry = String(form.get("enquiry"));
+    if (!canApproveQuote(user.role)) redirect(`/quotes/${enquiry}`);
     if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     let { id, approval } = await persist(form);
     if (approval === "pending") {
@@ -82,6 +88,7 @@ export async function approve(form: FormData) {
 }
 
 export async function send(form: FormData) {
+    await requireUser();
     const enquiry = String(form.get("enquiry"));
     if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     const cc = form.has("cc") ? String(form.get("cc")) : undefined;
@@ -102,6 +109,7 @@ export async function send(form: FormData) {
 
 // Back to the line items, to change a product or quantity
 export async function needClarification(form: FormData) {
+    await requireUser();
     const enquiry = String(form.get("enquiry"));
     if (await isLocked(enquiry)) redirect(`/quotes/${enquiry}`);
     await logActivity(enquiry, "clicked Need clarification");

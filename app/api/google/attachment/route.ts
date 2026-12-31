@@ -2,6 +2,7 @@
 // WHEN: Runs when a user clicks an attachment link (GET /api/google/attachment?message=...&part=...).
 // USES: lib/mail.ts (which calls Gmail API or Microsoft Graph API).
 // USED BY: app/enquiries/[id]/page.tsx
+import { getUser } from "@/lib/auth";
 import { savedFile } from "@/lib/storage";
 import { NextRequest } from "next/server";
 import { mail } from "@/lib/mail";
@@ -11,6 +12,7 @@ const viewable = ["application/pdf", "image/png", "image/jpeg", "image/gif", "im
 
 // Looks up the requested attachment and returns its raw file bytes with safe headers
 export async function GET(req: NextRequest) {
+    if (!(await getUser())) return Response.json({ error: "Unauthorized" }, { status: 401 });
     const q = req.nextUrl.searchParams;
     const part = q.get("part") ?? "";
     const file = part.startsWith("storage/")

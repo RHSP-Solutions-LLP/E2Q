@@ -3,6 +3,8 @@
 import type { PoolClient } from "pg";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
+import { canManageCustomers } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { FREE } from "@/lib/customer";
 
@@ -25,6 +27,8 @@ async function inTransaction(steps: (client: PoolClient) => Promise<void>) {
 
 // Saves the side panel, for both a new and an existing customer
 export async function saveCustomer(form: FormData) {
+    const user = await requireUser();
+    if (!canManageCustomers(user.role)) redirect("/dashboard");
     const id = String(form.get("id") ?? "");
     const value = (field: string) => String(form.get(field) ?? "").trim() || null;
     const list = (field: string) => form.getAll(field).map((v) => String(v).trim());
@@ -82,6 +86,8 @@ export async function saveCustomer(form: FormData) {
 
 // Deactivate or activate: nothing is removed
 export async function setActive(form: FormData) {
+    const user = await requireUser();
+    if (!canManageCustomers(user.role)) redirect("/dashboard");
     await db.query("update customers set is_active=$3, updated_at=now() where organization_id=$1 and id=$2",
         [ORG, String(form.get("id")), form.get("active") === "true"]);
     revalidatePath("/customers");
@@ -89,6 +95,8 @@ export async function setActive(form: FormData) {
 
 // Delete forever. Old enquiries and emails stay, but no longer point to a customer.
 export async function deleteCustomer(form: FormData) {
+    const user = await requireUser();
+    if (!canManageCustomers(user.role)) redirect("/dashboard");
     const id = String(form.get("id"));
     await inTransaction(async (client) => {
         const run = (sql: string) => client.query(sql, [ORG, id]);

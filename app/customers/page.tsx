@@ -1,5 +1,8 @@
 // The Customers screen: search, add, edit, deactivate and delete
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
+import { canManageCustomers } from "@/lib/permissions";
 import ConfirmButton from "@/components/ConfirmButton";
 import CustomerPanel from "@/components/CustomerPanel";
 import { getCustomer, listCustomers } from "@/lib/customers";
@@ -10,6 +13,8 @@ export const dynamic = "force-dynamic"; // always read fresh data
 export default async function Customers({ searchParams }: {
     searchParams: Promise<{ q?: string; add?: string; edit?: string; error?: string }>;
 }) {
+    const user = await requireUser();
+    if (!canManageCustomers(user.role)) redirect("/dashboard");
     const { q, add, edit, error } = await searchParams;
     const customers = await listCustomers(q?.trim());
     const editing = edit ? await getCustomer(edit) : null;

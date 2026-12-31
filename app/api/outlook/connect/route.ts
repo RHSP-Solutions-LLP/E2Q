@@ -4,10 +4,15 @@
 // USED BY: app/settings/email/page.tsx
 
 import { NextResponse } from "next/server";
+import { getUser } from "@/lib/auth";
+import { canManageMailbox } from "@/lib/permissions";
 import { SCOPES } from "@/lib/outlook";
 
 // Creates a random security value, saves it in a temporary cookie, and sends the browser to Microsoft login
 export async function GET() {
+    const user = await getUser();
+    if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+    if (!canManageMailbox(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
     // Random ID saved for 10 minutes so the callback can confirm the login really started here (CSRF protection)
     const state = crypto.randomUUID();
     const res = NextResponse.redirect("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?" + new URLSearchParams({

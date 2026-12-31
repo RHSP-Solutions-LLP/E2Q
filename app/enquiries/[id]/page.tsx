@@ -5,6 +5,7 @@
 import AskCustomer, { Tabs } from "@/components/AskCustomer";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
 import { getSaved } from "@/lib/emails";
 import { getEnquiry } from "@/lib/enquiry";
 import { db } from "@/lib/db";
@@ -18,6 +19,7 @@ import Thread from "@/components/Thread";
 export default async function Enquiry({ params, searchParams }: {
     params: Promise<{ id: string }>; searchParams: Promise<{ line?: string; q?: string; tab?: string; error?: string }>;
 }) {
+    await requireUser();
     const { id } = await params;
     const email = await getSaved(id);
     const data = await getEnquiry(id);

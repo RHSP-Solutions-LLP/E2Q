@@ -1,4 +1,7 @@
 // Settings > Data import
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
+import { canManageSettings } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import UploadCard from "./UploadCard";
 
@@ -12,6 +15,8 @@ const CARDS = [
 ];
 
 export default async function DataImport() {
+    const user = await requireUser();
+    if (!canManageSettings(user.role)) redirect("/dashboard");
     // the newest upload of each kind
     const { rows } = await db.query(
         `select distinct on (kind) kind, file_name, imported_count, created_at
