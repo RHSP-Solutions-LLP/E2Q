@@ -134,6 +134,6 @@ export async function listIds(since: Date | null) {
 }
 
 // Gmail sending comes later (it needs its own permission)
-export async function sendReply(_messageId: string, _to: string, _subject: string, _text: string): Promise<void> {
+export async function sendReply(_messageId: string, _to: string, _subject: string, _text: string, _html?: string): Promise<void> {
     throw new Error("Sending from Gmail is not set up yet");
 }

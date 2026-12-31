@@ -4,7 +4,7 @@
 // USED BY: Next.js. The dashboard links here.
 import AskCustomer, { Tabs } from "@/components/AskCustomer";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getSaved } from "@/lib/emails";
 import { getEnquiry } from "@/lib/enquiry";
 import { db } from "@/lib/db";
@@ -19,8 +19,9 @@ export default async function Enquiry({ params, searchParams }: {
     const { id } = await params;
     const email = await getSaved(id);
     const data = await getEnquiry(id);
-    if (data) await db.query("update enquiries set has_new_reply=false where organization_id=1 and id=$1", [data.enquiry.id]);
     if (!email || !data) notFound();
+    if (data.enquiry.status === "sent") redirect(`/quotes/${data.enquiry.id}`);
+    await db.query("update enquiries set has_new_reply=false where organization_id=1 and id=$1", [data.enquiry.id]);
 
 
     const query = await searchParams;
@@ -50,6 +51,15 @@ export default async function Enquiry({ params, searchParams }: {
                 </div>
                 <InfoDrawer rows={details} />
             </div>
+            {e.customer && (
+                <div className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-white px-5 py-3 text-sm shadow-soft">
+                    <b>{e.customer}</b>
+                    <span className="text-muted">· {e.contact} · {e.email}</span>
+                    {e.customer_source === "enquiry" && (
+                        <span className="rounded-full bg-[#FEF3C7] px-3 py-1 text-xs font-medium text-[#92400E]">New from email</span>
+                    )}
+                </div>
+            )}
             <div className="mt-4 grid grid-cols-[2.2fr_2.8fr] gap-4">
                 <section className="sticky top-24 max-h-[calc(100vh-7rem)] min-w-0 self-start overflow-y-auto rounded-3xl bg-white p-6 shadow-soft">
                     <h1 className="text-xl font-semibold">{email.subject}</h1>

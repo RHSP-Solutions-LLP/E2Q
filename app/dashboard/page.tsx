@@ -11,16 +11,16 @@ import AutoRefresh from "@/components/AutoRefresh";
 export const dynamic = "force-dynamic"; // always read fresh data
 
 // All possible workflow stages shown as filter pills (currently visual only)
-const statuses = ["Processing", "Processed", "STP Ready", "Needs clarification", "Awaiting reply",
-    "Pending approval", "Director approved", "Director rejected", "Sent", "Failed"];
+const statuses = ["Processing", "STP Ready", "Needs clarification", "Awaiting reply",
+    "Pending approval", "Director approved", "Director rejected", "Email sent", "Failed", "No action"];
 
 // Colour of each status label
 const pill: Record<string, string> = {
-    Processing: "bg-[#FDECE8] text-[#9A2410]", Processed: "bg-[#EEF1F4] text-[#334155]",
+    Processing: "bg-[#FDECE8] text-[#9A2410]", "No action": "bg-[#EEF1F4] text-[#334155]",
     "STP Ready": "bg-[#DCFCE7] text-[#166534]", "Needs clarification": "bg-[#FEF3C7] text-[#92400E]",
     "Awaiting reply": "bg-[#E0F2FE] text-[#075985]", "Pending approval": "bg-[#EDE9FE] text-[#5B21B6]",
     "Director approved": "bg-[#CCFBF1] text-[#115E59]", "Director rejected": "bg-[#FEE2E2] text-[#991B1B]",
-    Sent: "bg-[#E5E7EB] text-[#374151]", Failed: "border border-[#DC2626] text-[#B91C1C]",
+    "Email sent": "bg-[#E5E7EB] text-[#374151]", Failed: "border border-[#DC2626] text-[#B91C1C]",
 };
 
 // Which rows each filter shows. An email the AI has not read yet has no tag, so it stays visible
@@ -40,12 +40,44 @@ const cols = "grid grid-cols-[130px_180px_minmax(0,1fr)_160px_110px_180px_70px] 
 const card = "rounded-3xl bg-white shadow-soft";
 
 // Reads saved emails from the database and draws the page
-export default async function Dashboard({ searchParams }: { searchParams: Promise<{ tag?: string }> }) {
-    const { tag } = await searchParams;
+export default async function Dashboard({ searchParams }: {
+    searchParams: Promise<{ tag?: string; status?: string; range?: string; q?: string }>;
+}) {
+    const { tag, status, range, q } = await searchParams;
     const selected = tag && Object.keys(filters).includes(tag) ? tag : "Enquiries";
-    const emails = (await listSaved()).filter((e) => filters[selected](e.tag));
-    // Counts emails with a given status
+    const selectedStatus = status && statuses.includes(status) ? status : "";
+    const selectedRange = range && ["all", "today", "7d", "30d"].includes(range) ? range : "all";
+    const search = (q ?? "").trim();
+    const hasFilters = selected !== "Enquiries" || !!selectedStatus || selectedRange !== "all" || !!search;
+
+    const href = (next: { tag?: string; status?: string; range?: string; q?: string }) => {
+        const p = new URLSearchParams();
+        const t = next.tag ?? selected;
+        const s = next.status ?? selectedStatus;
+        const r = next.range ?? selectedRange;
+        const query = next.q ?? search;
+        if (t !== "Enquiries") p.set("tag", t);
+        if (s) p.set("status", s);
+        if (r !== "all") p.set("range", r);
+        if (query) p.set("q", query);
+        const qs = p.toString();
+        return qs ? `/dashboard?${qs}` : "/dashboard";
+    };
+
+    const dayIST = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const now = new Date();
+    const todayIST = dayIST(now);
+    const inRange = (d: Date) => {
+        if (selectedRange === "today") return dayIST(d) === todayIST;
+        if (selectedRange === "7d") return now.getTime() - d.getTime() <= 7 * 86_400_000;
+        if (selectedRange === "30d") return now.getTime() - d.getTime() <= 30 * 86_400_000;
+        return true;
+    };
+
+    const emails = (await listSaved(search)).filter((e) => filters[selected](e.tag) && inRange(e.at));
+    // Counts emails with a given status (before applying the status pill filter)
     const count = (s: string) => emails.filter((e) => e.status === s).length;
+    const shown = selectedStatus ? emails.filter((e) => e.status === selectedStatus) : emails;
     const stats = [
         ["Total enquiries", emails.length],
         ["Processing", count("Processing")],
@@ -74,25 +106,44 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             </div>
 
             <div className={`${card} mb-4 p-4`}>
-                <div className="flex gap-3">
-                    <input type="search" placeholder="Search sender, company, subject, or reference ID..."
+                <form key={`${selectedRange}:${search}`} action="/dashboard" method="get" className="flex gap-3">
+                    {selected !== "Enquiries" && <input type="hidden" name="tag" value={selected} />}
+                    {selectedStatus && <input type="hidden" name="status" value={selectedStatus} />}
+                    <input type="search" name="q" defaultValue={search}
+                        placeholder="Search by enquiry no. or customer name"
                         className="flex-1 rounded-[10px] border border-outline bg-elevated px-4 py-2.5 text-sm outline-accent" />
-                    <select className="rounded-[10px] border border-outline px-3 text-sm">
-                        <option>Today</option><option>Last 7 days</option><option>Last 30 days</option>
+                    <select name="range" defaultValue={selectedRange}
+                        className="rounded-[10px] border border-outline px-3 text-sm">
+                        <option value="all">All time</option>
+                        <option value="today">Today</option>
+                        <option value="7d">Last 7 days</option>
+                        <option value="30d">Last 30 days</option>
                     </select>
-                </div>
+                    <button type="submit" className="rounded-[10px] bg-ink px-4 py-2.5 text-sm text-white">Search</button>
+                    {hasFilters && (
+                        <Link href="/dashboard" className="flex items-center rounded-[10px] border border-outline px-3 text-sm">
+                            Clear
+                        </Link>
+                    )}
+                </form>
                 <div className="mt-4 flex gap-2 text-xs">
                     {Object.keys(filters).map((name) => (
-                        <Link key={name} href={`/dashboard?tag=${name}`}
+                        <Link key={name} href={href({ tag: name })}
                             className={`rounded-full border px-3 py-1.5 ${name === selected ? "border-accent bg-accent text-white" : "border-outline"}`}>
                             {name}
                         </Link>
                     ))}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                    <button className="rounded-full bg-ink px-3 py-1.5 text-white">All {emails.length}</button>
+                    <Link href={href({ status: "" })}
+                        className={`rounded-full px-3 py-1.5 ${!selectedStatus ? "bg-ink text-white" : "border border-outline"}`}>
+                        All {emails.length}
+                    </Link>
                     {statuses.map((s) => (
-                        <button key={s} className="rounded-full border border-outline px-3 py-1.5">{s} {count(s)}</button>
+                        <Link key={s} href={href({ status: s })}
+                            className={`rounded-full px-3 py-1.5 ${selectedStatus === s ? "bg-ink text-white" : "border border-outline"}`}>
+                            {s} {count(s)}
+                        </Link>
                     ))}
                 </div>
             </div>
@@ -104,18 +155,21 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                         <span>Time</span><span>Status</span><span>Priority</span>
                     </div>
 
-                    {emails.length === 0 && (
+                    {shown.length === 0 && (
                         <div className="p-16 text-center">
-                            <p className="font-semibold">Waiting for enquiries</p>
-                            <p className="mt-1 text-sm text-muted">Click Refresh to fetch your emails.</p>
+                            <p className="font-semibold">{hasFilters ? "No enquiries match these filters" : "Waiting for enquiries"}</p>
+                            {!hasFilters && <p className="mt-1 text-sm text-muted">Click Refresh to fetch your emails.</p>}
                         </div>
                     )}
 
-                    {emails.map((e) => (
+                    {shown.map((e) => (
                         <Link key={e.id} href={`/enquiries/${e.id}`}
                             className={`${cols} h-[72px] border-b border-outline text-sm hover:bg-elevated`}>
                             <span>{e.reference}</span>
-                            <span className="truncate">{e.sender}</span>
+                            <span className="min-w-0">
+                                <span className="block truncate">{e.sender}</span>
+                                {e.company && <span className="block truncate text-xs text-muted">{e.company}</span>}
+                            </span>
                             <span className="line-clamp-2">
                                 {e.newReply && <b className="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs text-white">New reply</b>}
                                 {e.subject}

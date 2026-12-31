@@ -1,4 +1,6 @@
 // Sends the user to Google to allow access
+//NextResponse.redirect(url) tells the browser to go to Google's sign-in page.
+//res.cookies.set(...) leaves a small note, a cookie, in the browser.
 import { NextResponse } from "next/server";
 
 export async function GET() {

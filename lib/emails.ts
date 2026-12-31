@@ -6,31 +6,41 @@
 import { db } from "@/lib/db";
 
 // Queries incoming emails joined with their enquiry reference and status, returning UI-ready objects
-export async function listSaved() {
+export async function listSaved(search = "") {
+    const q = search.trim();
     const { rows } = await db.query(
         // join combines each email row (m) with its matching enquiry row (e) using enquiry_id
         `select * from (
-            select m.provider_message_id as id, e.reference, e.status, e.has_new_reply, e.type, e.intent, e.priority, m.from_name, m.from_email, m.subject,
+            select m.provider_message_id as id, e.reference, e.status, e.has_new_reply, e.type, e.intent, e.priority,
+                m.from_name, m.from_email, m.subject, c.name as company,
                 (select max(x.sent_at) from messages x
                   where x.enquiry_id = e.id and x.direction = 'incoming') as sent_at
-            from messages m join enquiries e on e.id = m.enquiry_id
+            from messages m
+            join enquiries e on e.id = m.enquiry_id
+            left join customers c on c.id = e.customer_id and c.organization_id = e.organization_id
             where m.organization_id = 1 and m.direction = 'incoming'
                        and not exists (select 1 from messages p   -- hide replies from the list
                               where p.enquiry_id = m.enquiry_id and p.direction = 'incoming' and p.id < m.id)
+                       ${q ? "and (e.reference ilike $1 or c.name ilike $1 or m.from_name ilike $1 or m.from_email ilike $1)" : ""}
         ) t
-        order by sent_at desc limit 50`);
+        order by sent_at desc limit 500`, q ? [`%${q}%`] : []);
 
     return rows.map((r) => ({
         id: r.id as string,
         reference: r.reference as string,
         from: r.from_email as string,
         sender: (r.from_name || r.from_email) as string,
+        company: (r.company ?? null) as string | null,
         subject: r.subject as string,
+        at: r.sent_at as Date,
         time: (r.sent_at as Date).toLocaleString("en-IN", {
             day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata",
         }),
         // Turns database values like "needs_clarification" into display text like "Needs clarification"
-        status: (r.status === "stp_ready" ? "STP Ready" : r.status[0].toUpperCase() + r.status.slice(1).replaceAll("_", " ")) as string,
+        status: (r.status === "stp_ready" ? "STP Ready"
+            : r.status === "sent" ? "Email sent"
+            : r.status === "processed" ? (r.type === "general" ? "No action" : "Processing")
+            : r.status[0].toUpperCase() + r.status.slice(1).replaceAll("_", " ")) as string,
         newReply: r.has_new_reply as boolean,
         tag: r.type === "general" ? "General" : r.intent === "firm" ? "Firm" : r.intent === "budgetary" ? "Budgetary" : "",
         priority: r.type ? (r.priority >= 80 ? "High" : r.priority >= 50 ? "Medium" : "Low") : "",

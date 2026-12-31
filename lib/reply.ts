@@ -1,6 +1,7 @@
 // Reads customers' replies and updates the items they answered
 import { db } from "@/lib/db";
-import { readReply } from "@/lib/ai";
+import { isBusy, readReply } from "@/lib/ai";
+import { isSent } from "@/lib/lock";
 import { htmlToText, readAttachment, type Part } from "@/lib/files";
 import { readSaved } from "@/lib/storage";
 
@@ -17,6 +18,10 @@ export async function readReplies() {
         try {
             await readOne(m);
         } catch (err) {
+            if (isBusy(err)) { // Gemini is busy; retry later without spending an attempt
+                console.warn(`Reply ${m.id}: Gemini busy, will retry`);
+                continue;
+            }
             console.error(`Reply ${m.id}:`, err);
             const { rows: [r] } = await db.query(
                 "update messages set ai_attempts = ai_attempts + 1 where id=$1 returning ai_attempts", [m.id]);
@@ -29,6 +34,12 @@ export async function readReplies() {
 }
 
 async function readOne(m: { id: string; enquiry_id: string; body: string }) {
+    if (await isSent(m.enquiry_id)) {
+        // quotation is final: flag the reply, skip AI and do not change items or status
+        await db.query("update enquiries set has_new_reply=true where organization_id=$1 and id=$2", [ORG, m.enquiry_id]);
+        await db.query("update messages set ai_read_at=now() where organization_id=$1 and id=$2", [ORG, m.id]);
+        return;
+    }
     const { rows: items } = await db.query(
         `select id, position, customer_text, quantity, missing_detail, product_id from line_items
          where organization_id=$1 and enquiry_id=$2 order by position`, [ORG, m.enquiry_id]);

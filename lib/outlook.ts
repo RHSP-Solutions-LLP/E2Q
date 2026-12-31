@@ -113,11 +113,10 @@ export async function listIds(since: Date | null) {
 }
 
 // Sends our answer as a reply to the customer's email
-export async function sendReply(messageId: string, to: string, subject: string, text: string) {
+export async function sendReply(messageId: string, to: string, subject: string, text: string, fullHtml?: string) {
     const token = await accessToken("microsoft_365");
     if (!token) throw new Error("Outlook is not connected");
-    const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>");
-    const res = await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(messageId)}/reply`, {
+    const html = fullHtml ?? text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>"); const res = await fetch(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(messageId)}/reply`, {
         method: "POST", cache: "no-store",
         headers: { Authorization: `Bearer ${token}`, Prefer: 'IdType="ImmutableId"', "Content-Type": "application/json" },
         body: JSON.stringify({

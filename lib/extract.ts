@@ -1,7 +1,8 @@
 // Takes new enquiries, sends email + files to the AI, saves what it found
 import { matchEnquiry } from "@/lib/match";
 import { db } from "@/lib/db";
-import { extract } from "@/lib/ai";
+import { extract, isBusy } from "@/lib/ai";
+import { embedProducts } from "@/lib/embed";
 import { findOrAddContact } from "@/lib/customer";
 import { htmlToText, readAttachment, type Part } from "@/lib/files";
 import { readSaved } from "@/lib/storage";
@@ -19,22 +20,39 @@ export function processEnquiries() {
 
 async function run() {
     const { rows } = await db.query(
-        "select id from enquiries where organization_id=$1 and status='processing' order by id limit 5", [ORG]);
-    let done = 0, failed = 0;
-    for (const { id } of rows) {
-        try {
-            await processOne(id);
-            done++;
-        } catch (err) {
-            failed++;
-            console.error(`Enquiry ${id}:`, err);
-            // try again next time; give up after 3 tries
-            await db.query(
-                `update enquiries set attempts = attempts + 1,
-                   status = case when attempts >= 2 then 'failed'::enquiry_status else status end,
-                   failure_reason = $2 where id=$1`, [id, String(err).slice(0, 500)]);
+        "select id from enquiries where organization_id=$1 and status='processing' order by id limit 15", [ORG]);
+    // embed any new/changed products once up front before workers start matching
+    if (rows.length) await embedProducts().catch((err) => console.error("Embed:", err));
+
+    let done = 0, failed = 0, busy = false;
+    const queue = [...rows];
+    const worker = async () => {
+        while (!busy) {
+            const row = queue.shift();
+            if (!row) return;
+            const { id } = row;
+            try {
+                await processOne(id);
+                done++;
+                // match right away; only log errors so the next run can retry
+                await matchEnquiry(id).catch((err) => console.error(`Matching ${id}:`, err));
+            } catch (err) {
+                if (isBusy(err)) { // Gemini is busy; don't count as failed, stop taking new ids
+                    busy = true;
+                    console.warn(`Enquiry ${id}: Gemini busy, stopping this run`);
+                    return;
+                }
+                failed++;
+                console.error(`Enquiry ${id}:`, err);
+                // try again next time; give up after 3 tries
+                await db.query(
+                    `update enquiries set attempts = attempts + 1,
+                       status = case when attempts >= 2 then 'failed'::enquiry_status else status end,
+                       failure_reason = $2 where id=$1`, [id, String(err).slice(0, 500)]);
+            }
         }
-    }
+    };
+    await Promise.all([worker(), worker(), worker()]);
     // find products for items not tried yet (if it fails, the next run tries again)
     await readReplies();
     const { rows: waiting } = await db.query(
@@ -43,27 +61,29 @@ async function run() {
          order by id desc limit 5`, [ORG]);
     for (const w of waiting)
         await matchEnquiry(w.id).catch((err) => console.error(`Matching ${w.id}:`, err));
-    // nothing left to ask, so move it out of "Needs clarification"
-    await db.query(
-        `update enquiries e set status='processed'
-         where e.organization_id=$1 and e.status='needs_clarification'
-           and exists (select 1 from line_items l where l.enquiry_id=e.id)
-           and not exists (select 1 from line_items l where l.enquiry_id=e.id
-                 and (l.product_id is null or l.quantity is null or l.missing_detail is not null))`, [ORG]);
 
     await settle();
     return { done, failed };
 }
-// Nothing left to ask, so the enquiry is Processed.
-// A question on an item you chose yourself (confirmed_at) counts as answered
+// Moves each enquiry to its real status once products have been searched
 export async function settle() {
+    // nothing left to ask: ready to quote
     await db.query(
-        `update enquiries e set status='processed'
-         where e.organization_id=$1 and e.status in ('needs_clarification', 'awaiting_reply')
+        `update enquiries e set status='stp_ready'
+         where e.organization_id=$1 and e.status in ('processed', 'needs_clarification', 'awaiting_reply')
            and exists (select 1 from line_items l where l.enquiry_id=e.id)
            and not exists (select 1 from line_items l where l.enquiry_id=e.id
                  and (l.product_id is null or l.quantity is null
                       or (l.missing_detail is not null and l.confirmed_at is null)))`, [ORG]);
+    // something is missing: ask. Items still waiting for a product search are left alone
+    await db.query(
+        `update enquiries e set status='needs_clarification'
+         where e.organization_id=$1 and e.status='processed' and e.type='catalog'
+           and (not exists (select 1 from line_items l where l.enquiry_id=e.id)
+                or exists (select 1 from line_items l where l.enquiry_id=e.id
+                     and (l.quantity is null
+                          or (l.product_id is null and l.match_confidence is not null)
+                          or (l.missing_detail is not null and l.confirmed_at is null))))`, [ORG]);
 }
 async function processOne(id: string) {
     const { rows: [m] } = await db.query(
@@ -124,6 +144,8 @@ async function processOne(id: string) {
 
         // only real enquiries create customers, not newsletters and other mail
         if (result.type === "catalog") {
+            // serialize customer lookups so parallel emails from the same company don't create duplicates
+            await client.query("select pg_advisory_xact_lock($1)", [ORG]);
             const who = await findOrAddContact(client, ORG, {
                 email: m.from_email, name: d.contact_person ?? m.from_name,
                 company: d.company, phone: d.phone, address: d.delivery_address,

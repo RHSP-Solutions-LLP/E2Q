@@ -1,10 +1,12 @@
 // The right side of the enquiry page: one card per item, with quantity, price and total
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { chooseProduct } from "@/app/enquiries/[id]/actions";
 import QtyBox from "@/components/QtyBox";
 import { db } from "@/lib/db";
 import { findProducts, type getEnquiry, type Product } from "@/lib/enquiry";
-
+import { isSent } from "@/lib/lock";
+import Link from "next/link";
 type Data = NonNullable<Awaited<ReturnType<typeof getEnquiry>>>;
 type Line = Data["lines"][number];
 
@@ -19,6 +21,9 @@ const total = (l: Line) => Number(l.quantity ?? 0) * Number(l.product?.price ?? 
 async function saveQuantity(form: FormData) {
     "use server";
     const line = String(form.get("line"));
+    const { rows: [item] } = await db.query(
+        "select enquiry_id from line_items where organization_id=$1 and id=$2", [ORG, line]);
+    if (item && await isSent(item.enquiry_id)) redirect(`/quotes/${item.enquiry_id}`);
     const quantity = Number(form.get("quantity"));
     if (!(quantity > 0 && quantity < 1e9)) return;
     await db.query(
@@ -169,11 +174,16 @@ export default function LineItems({ data, search }: { data: Data; search: { line
                         <span className="text-lg font-semibold">{money(lines.reduce((sum, l) => sum + total(l), 0))}</span>
                     </div>
 
-                    {/* the quotation screen is the next step, so this does nothing yet */}
-                    <button disabled className={`mt-3 w-full rounded-full px-4 py-3 text-sm font-medium ${ready
-                        ? "bg-ink text-white" : "bg-elevated text-muted"}`}>
-                        Proceed to quotation
-                    </button>
+                    {ready ? (
+                        <Link href={`/quotes/${enquiry.id}`}
+                            className="mt-3 block rounded-full bg-ink px-4 py-3 text-center text-sm font-medium text-white">
+                            Proceed to quotation
+                        </Link>
+                    ) : (
+                        <button disabled className="mt-3 w-full rounded-full bg-elevated px-4 py-3 text-sm font-medium text-muted">
+                            Proceed to quotation
+                        </button>
+                    )}
                 </>
             )}
 

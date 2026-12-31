@@ -12,7 +12,7 @@ export type Product = { id: string; sku: string; name: string; price: string | n
 
 export async function getEnquiry(providerMessageId: string) {
     const { rows: [e] } = await db.query(
-        `select e.id, e.reference, e.status, e.type, e.intent, e.priority, c.name as customer,
+        `select e.id, e.reference, e.status, e.type, e.intent, e.priority, c.name as customer, c.source as customer_source,
                 p.name as contact, p.email, p.phone
          from messages m
          join enquiries e on e.id = m.enquiry_id

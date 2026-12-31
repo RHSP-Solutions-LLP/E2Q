@@ -82,41 +82,51 @@ async function price(client: PoolClient, row: Row, importId: string) {
            set list_price=excluded.list_price, import_id=excluded.import_id`,
         [ORG, importId, p.id, book, amount, from]);
 }
-
 async function customer(client: PoolClient, row: Row, importId: string) {
-    const account = need(row, "Account number");
     const company = need(row, "Company");
-    const name = need(row, "Contact name");
-    const email = need(row, "Email").toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error("Email is not valid");
-    const domain = email.split("@")[1];
-
-    // 1. same account number. 2. else the company this person was saved under from an email
-    let { rows: [c] } = await client.query(
-        "select id from customers where organization_id=$1 and account_number=$2", [ORG, account]);
-    if (!c) {
-        ({ rows: [c] } = await client.query(
-            `select c.id from contacts p join customers c on c.id = p.customer_id
-             where p.organization_id=$1 and lower(p.email)=$2 and c.account_number is null`, [ORG, email]));
+    const account = text(row, "Account number") || null;
+    let email = text(row, "Email").toLowerCase();
+    let name = text(row, "Contact name");
+    if (email || name) { // a contact needs both
+        email = need(row, "Email").toLowerCase();
+        name = need(row, "Contact name");
+        if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error("Email is not valid");
     }
+    const domain = email.split("@")[1];
+    const find = async (sql: string, value: string) =>
+        (await client.query(sql, [ORG, value])).rows[0] as { id: string } | undefined;
+
+    // 1. same account number
+    let c = account ? await find("select id from customers where organization_id=$1 and account_number=$2", account) : undefined;
+    // if the row has an account number, only a company without one can be the same
+    const free = account ? "and c.account_number is null" : "";
+    // 2. the company this person is saved under
+    if (!c && email) c = await find(
+        `select c.id from contacts p join customers c on c.id = p.customer_id
+         where p.organization_id=$1 and lower(p.email)=$2 ${free}`, email);
+    // 3. same company name
+    if (!c) c = await find(
+        `select c.id from customers c where c.organization_id=$1 and lower(c.name)=lower($2) ${free} order by c.id limit 1`, company);
+
     const values = [company, account, text(row, "Address") || null, text(row, "Industry") || null,
-        text(row, "Price book") || null, FREE.includes(domain) ? null : domain, importId];
+        text(row, "Price book") || null, !domain || FREE.includes(domain) ? null : domain, importId];
     if (c) {
+        // a blank account number never erases the one we have
         await client.query(
-            `update customers set name=$3, account_number=$4, address=$5, industry=$6, price_book=$7,
-               email_domain=coalesce($8, email_domain), import_id=$9 where organization_id=$1 and id=$2`,
-            [ORG, c.id, ...values]);
+            `update customers set name=$3, account_number=coalesce($4, account_number), address=$5, industry=$6,
+               price_book=$7, email_domain=coalesce($8, email_domain), import_id=$9, updated_at=now()
+             where organization_id=$1 and id=$2`, [ORG, c.id, ...values]);
     } else {
-        ({ rows: [c] } = await client.query(
+        c = await client.query(
             `insert into customers (organization_id, name, account_number, address, industry, price_book,
                email_domain, import_id, source) values ($1,$2,$3,$4,$5,$6,$7,$8,'import') returning id`,
-            [ORG, ...values]));
+            [ORG, ...values]).then((r) => r.rows[0] as { id: string });
     }
-    await client.query(
+    if (email) await client.query(
         `insert into contacts (organization_id, customer_id, name, email, phone) values ($1,$2,$3,$4,$5)
          on conflict (organization_id, lower(email)) do update
            set customer_id=excluded.customer_id, name=excluded.name, phone=excluded.phone`,
-        [ORG, c.id, name, email, text(row, "Phone") || null]);
+        [ORG, c!.id, name, email, text(row, "Phone") || null]);
 }
 
 const SAVE = { products: product, pricing: price, customers: customer };

@@ -23,6 +23,7 @@ export default function Header() {
                 <Link href="/dashboard" className="rounded-full px-4 py-2 hover:bg-white">Dashboard</Link>
                 <Link href="/rulebook" className="rounded-full px-4 py-2 hover:bg-white">Rulebook</Link>
                 <Link href="/settings/email" className="rounded-full px-4 py-2 hover:bg-white">Settings</Link>
+                <Link href="/customers" className="rounded-full px-4 py-2 hover:bg-white">Customers</Link>
             </nav>
 
             <div className="text-right text-sm">

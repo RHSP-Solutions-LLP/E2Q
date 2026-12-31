@@ -1,4 +1,13 @@
 // The ONE place where approval rules are applied
+
+
+/* Part	What it does
+Facts	The list of things a rule can check
+isTrue	Checks one condition. Text ignores capitals and extra spaces
+applyRules	Finds the rules where every condition is true
+decide	Loads this company's switched-on, in-date rules, then applies them*/
+
+
 import { db } from "@/lib/db";
 
 export type Facts = {

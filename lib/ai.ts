@@ -3,6 +3,9 @@ import { GoogleGenAI } from "@google/genai";
 import * as z from "zod";
 import type { Part } from "@/lib/files";
 
+// True when Gemini is overloaded or rate-limited; safe to retry later
+export const isBusy = (err: unknown) => /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE/.test(String(err));
+
 const Extraction = z.object({
   type: z.enum(["catalog", "general"]),
   intent: z.enum(["firm", "budgetary"]).nullable(),

@@ -5,7 +5,15 @@ import { embedProducts, searchProducts } from "@/lib/embed";
 
 const ORG = 1; // until we add login
 const SURE = 90;
-
+// The product whose SKU the customer typed. Two different SKUs in one item = not sure, so no answer
+async function bySku(text: string) {
+    const codes = text.match(/\b\d{8,10}\b/g);
+    if (!codes) return null;
+    const { rows } = await db.query(
+        `select id, sku, name, coalesce(specs->>'text','') as specs, '100' as score
+         from products where organization_id=$1 and is_active and sku = any($2)`, [ORG, codes]);
+    return rows.length === 1 ? rows[0] as Awaited<ReturnType<typeof searchProducts>>[number] : null;
+}
 export async function matchEnquiry(enquiryId: string) {
     await embedProducts(); // new or changed products
 
@@ -17,13 +25,21 @@ export async function matchEnquiry(enquiryId: string) {
     if (!lines.length) return [];
 
     const found: Awaited<ReturnType<typeof searchProducts>>[] = [];
-    for (const l of lines) found.push(await searchProducts(l.customer_text));
+    const exact = new Map<number, string>(); // line position -> SKU the customer wrote
+    for (const l of lines) {
+        const hit = await bySku(l.customer_text);
+        if (hit) exact.set(l.position, hit.sku);
+        found.push(hit ? [hit] : await searchProducts(l.customer_text));
+    }
 
-    // one AI call for the whole enquiry
-    const answers = await chooseProducts(lines.map((l, i) => ({
-        line: l.position, text: l.customer_text,
+    // one AI call for the items without an exact SKU
+    const ask = lines.map((l, i) => ({
+        line: l.position as number, text: l.customer_text as string,
         options: found[i].map(({ sku, name, specs }) => ({ sku, name, specs })),
-    })));
+    })).filter((item) => !exact.has(item.line));
+    const answers = ask.length ? await chooseProducts(ask) : [];
+    for (const [line, sku] of exact)
+        answers.push({ line, options: [{ sku, confidence: 100 }], missing_detail: null });
 
     const report = [];
     const client = await db.connect();
@@ -49,8 +65,8 @@ export async function matchEnquiry(enquiryId: string) {
             for (const o of options)
                 await client.query(
                     `insert into match_candidates (organization_id, line_item_id, product_id, confidence, found_by)
-                     values ($1,$2,$3,$4,'ai') on conflict (line_item_id, product_id) do nothing`,
-                    [ORG, l.id, o.id, o.confidence]);
+                                         values ($1,$2,$3,$4,$5) on conflict (line_item_id, product_id) do nothing`,
+                    [ORG, l.id, o.id, o.confidence, exact.has(l.position) ? "sku" : "ai"]);
 
             const question = [l.missing_detail, answer.missing_detail].filter(Boolean).join(" | ") || null;
             await client.query(
